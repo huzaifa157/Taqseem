@@ -62,7 +62,8 @@ export async function getBillView(ctx: ServiceCtx, orderId: string) {
     }),
     // Damage the customer brought back, deducted from this bill ("− Damage" on a counter sale).
     ctx.db.damageReturn.findMany({
-      where: { salesOrderId: order.id, status: "POSTED" },
+      // An exchange (no charge) takes nothing off the bill.
+      where: { salesOrderId: order.id, status: "POSTED", noCharge: false },
       select: { number: true, damagedAmount: true },
     }),
   ]);

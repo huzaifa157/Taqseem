@@ -15,7 +15,12 @@ import {
   type BulkRowResult,
   saveBulkOrderLayout,
 } from "./services/sales/bulk-orders";
-import { cancelCounterSale, createCounterSale, editCounterSale } from "./services/sales/counter";
+import {
+  cancelCounterSale,
+  createCounterExchange,
+  createCounterSale,
+  editCounterSale,
+} from "./services/sales/counter";
 import {
   approveCreditOverride,
   cancelSalesOrder,
@@ -50,7 +55,9 @@ function orderInput(formData: FormData) {
       key !== "productId" &&
       key !== "quantity" &&
       key !== "discount" &&
-      !key.startsWith("damage")
+      !key.startsWith("damage") &&
+      !key.startsWith("exchange") &&
+      !key.startsWith("given")
     )
       fields[key] = value;
   }
@@ -65,6 +72,17 @@ function orderInput(formData: FormData) {
       rate: damageRate[i] ?? "",
     }))
     .filter((l) => l.quantity !== "");
+  // Exchange (no charge): damaged goods back, other goods out.
+  const pairs = (idKey: string, qtyKey: string) => {
+    const qty = formData.getAll(qtyKey).map(String);
+    return formData
+      .getAll(idKey)
+      .map(String)
+      .map((productId, i) => ({ productId, quantity: (qty[i] ?? "").trim(), rate: "" }))
+      .filter((l) => l.quantity !== "");
+  };
+  const exchanged = pairs("exchangeProductId", "exchangeQuantity");
+  const given = pairs("givenProductId", "givenQuantity");
   const ids = formData.getAll("productId").map(String);
   const quantities = formData.getAll("quantity").map(String);
   // One discount per line (blank = the product's discount and slabs).
@@ -74,7 +92,7 @@ function orderInput(formData: FormData) {
     quantity: quantities[i] ?? "",
     discount: discounts[i] ?? "",
   }));
-  return { ...fields, lines, damaged };
+  return { ...fields, lines, damaged, exchanged, given };
 }
 
 /** Books (id = null) or edits an order, then opens it (or a blank order for "Save and next"). */
@@ -112,13 +130,25 @@ export async function saveCounterSaleAction(
   formData: FormData,
 ): Promise<ActionState> {
   let savedId = "";
+  let exchangeId = "";
   const result = await runAction<undefined>(async () => {
     const ctx = await requireTenantContext("operations.manage");
-    savedId = (await createCounterSale(ctx, orderInput(formData))).id;
+    const input = orderInput(formData);
+    // Nothing sold, only an exchange: no sale or bill, just the exchange entry.
+    if (input.lines.length === 0 && input.exchanged.length > 0)
+      exchangeId = (await createCounterExchange(ctx, input)).id;
+    else savedId = (await createCounterSale(ctx, input)).id;
   }, formData);
   if (result.status !== "success") return result;
   revalidatePath("/orders");
   revalidatePath("/inventory");
+  revalidatePath("/damage");
+  if (exchangeId)
+    redirect(
+      formData.get("intent") === "next"
+        ? "/orders/counter?notice=exchanged"
+        : `/damage/${exchangeId}?notice=exchanged`,
+    );
   redirect(
     formData.get("intent") === "next"
       ? `/orders/counter?notice=sold&last=${savedId}`

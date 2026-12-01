@@ -199,6 +199,30 @@ describe("goods receipts", () => {
     expect(await stockOf(t.p1.id)).toBe(12);
   });
 
+  it("sets the product's purchase rate to the rate paid, but not from an older purchase", async () => {
+    const rateOf = async () =>
+      D((await t.ctx.db.product.findUniqueOrThrow({ where: { id: t.p1.id } })).purchaseRate);
+    await receive(t.ctx, { lines: [{ productId: t.p1.id, quantity: "1", rate: "1250" }] });
+    expect(await rateOf()).toBe("1250.00");
+    const history = await t.ctx.db.productPriceHistory.findMany({
+      where: { productId: t.p1.id },
+      orderBy: { createdAt: "asc" },
+    });
+    expect(history.map((h) => [D(h.purchaseRate), D(h.saleRate)])).toEqual([
+      ["1200.00", "2000.00"],
+      ["1250.00", "2000.00"],
+    ]);
+    // A purchase dated earlier, entered late, does not undo the newer rate.
+    await receive(t.ctx, {
+      receivedDate: "2026-10-05",
+      lines: [{ productId: t.p1.id, quantity: "1", rate: "1100" }],
+    });
+    expect(await rateOf()).toBe("1250.00");
+    // Staff cannot type a rate: the product's own rate is used and nothing changes.
+    await receive(t.as("STAFF"), { lines: [{ productId: t.p1.id, quantity: "1", rate: "999" }] });
+    expect(await rateOf()).toBe("1250.00");
+  });
+
   it("numbers documents per tenant in sequence", async () => {
     const a = await receive(t.ctx, { lines: [{ productId: t.p1.id, quantity: "1" }] });
     const b = await receive(t.ctx, { lines: [{ productId: t.p1.id, quantity: "1" }] });

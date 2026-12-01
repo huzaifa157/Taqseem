@@ -207,6 +207,28 @@ export function OrderEntry({
     { productId: string; qty: string; rate: string | null }[]
   >(initial.damage ?? []);
   const damageSearch = useRef<HTMLInputElement>(null);
+  // "Take off the bill" (deduct) or "Exchange (no charge)": goods for goods, no money.
+  const [damageMode, setDamageMode] = useState<"deduct" | "exchange">("deduct");
+  const exchange = counter && damageMode === "exchange";
+  // Exchange: what the customer takes for the damage (`same`: follows the damaged quantity).
+  const [givenLines, setGivenLines] = useState<{ productId: string; qty: string; same: boolean }[]>(
+    [],
+  );
+  const givenSearch = useRef<HTMLInputElement>(null);
+  const switchDamageMode = (mode: "deduct" | "exchange") => {
+    setDamageMode(mode);
+    // Switching to exchange offers the same items back, in the same quantities.
+    if (mode === "exchange")
+      setGivenLines((gs) =>
+        gs.length
+          ? gs
+          : damageLines.map((l) => ({ productId: l.productId, qty: l.qty, same: true })),
+      );
+  };
+  const setDamagedQty = (productId: string, qty: string) => {
+    setDamageLines((ls) => ls.map((x) => (x.productId === productId ? { ...x, qty } : x)));
+    setGivenLines((gs) => gs.map((g) => (g.productId === productId && g.same ? { ...g, qty } : g)));
+  };
   const [allowOver, setAllowOver] = useState(false);
   // A customer not in the list yet: created with the order from name and phone.
   const [newCustomer, setNewCustomer] = useState<{
@@ -340,7 +362,9 @@ export function OrderEntry({
   };
   const damageValue = (l: { productId: string; qty: string; rate: string | null }) =>
     ((parseQuantity(l.qty) ?? 0) / PACKETS_PER_DOZEN) * (Number(damageRate(l)) || 0);
-  const damageTotal = counter ? damageLines.reduce((s, l) => s + damageValue(l), 0) : 0;
+  // An exchange takes nothing off the bill.
+  const damageTotal =
+    counter && !exchange ? damageLines.reduce((s, l) => s + damageValue(l), 0) : 0;
   // What is left to pay for this bill after the damage.
   const due = Math.max(Number(total.netAmount.toString()) - damageTotal, 0);
   const paidNow = paidFull ? due : /^\d+(\.\d{1,2})?$/.test(paid.trim()) ? Number(paid) : 0;
@@ -417,7 +441,9 @@ export function OrderEntry({
   const needsWarehouse = Boolean(context && !context.warehouseId && !newCustomer);
 
   const hasProducts = Boolean(context && context.warehouseId);
-  const cannotSave = saving || !context || lines.length === 0;
+  // A counter visit may be only an exchange (nothing sold).
+  const cannotSave =
+    saving || !context || (lines.length === 0 && !(exchange && damageLines.length > 0));
   // The grid always shows GRID_ROWS rows (lines, the entry row, then empty ones) like a ledger.
   const emptyRows = Math.max(0, GRID_ROWS - lines.length - 1);
 
@@ -470,7 +496,14 @@ export function OrderEntry({
           // product box (like Tab); in the header to the next box (the customer box handles its
           // own Enter).
           e.preventDefault();
-          if (target.id.startsWith("dmg-qty-")) {
+          if (target.id.startsWith("dmg-qty-") && exchange) {
+            // Exchange: on to what is given for it, or the next damaged item.
+            const give = document.getElementById(target.id.replace("dmg-qty-", "give-qty-"));
+            if (give instanceof HTMLInputElement) give.select();
+            else damageSearch.current?.focus();
+          } else if (target.id.startsWith("give-qty-")) {
+            damageSearch.current?.focus();
+          } else if (target.id.startsWith("dmg-qty-")) {
             (
               document.getElementById(
                 target.id.replace("dmg-qty-", "dmg-rate-"),
@@ -1063,13 +1096,13 @@ export function OrderEntry({
                   className="h-9"
                   disabled={!hasProducts}
                   aria-expanded={damageOpen}
-                  title="Damaged goods the customer brought back, deducted from this bill. To replace damage, add the new items to the bill as usual."
+                  title="Damaged goods the customer brought back: take their value off this bill, or exchange them for other goods with no charge"
                   onClick={() => {
                     setDamageOpen((o) => !o);
                     setTimeout(() => damageSearch.current?.focus(), 0);
                   }}
                 >
-                  − Damage
+                  Damage / exchange
                   {damageTotal > 0 ? (
                     <span className="tabular-nums"> {formatMoney(damageTotal.toFixed(2))}</span>
                   ) : null}
@@ -1095,15 +1128,42 @@ export function OrderEntry({
             aria-labelledby="damage-heading"
             className="bg-card overflow-hidden rounded-xl border"
           >
-            <header className="flex items-baseline justify-between gap-3 border-b px-4 py-2">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-2">
               <h2 id="damage-heading" className="font-semibold">
-                Damage returned{" "}
-                <span className="text-muted-foreground text-sm font-normal">
-                  deducted from this bill
-                </span>
+                Damage brought back
               </h2>
+              {/* Two simple ways: money off this bill, or goods for goods (no money). */}
+              <div
+                role="radiogroup"
+                aria-label="What happens to the damage"
+                className="bg-muted flex rounded-md p-0.5 text-sm"
+              >
+                {(
+                  [
+                    ["deduct", "Take off the bill"],
+                    ["exchange", "Exchange (no charge)"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <label
+                    key={value}
+                    className={`cursor-pointer rounded px-3 py-1 ${damageMode === value ? "bg-background font-medium shadow-xs" : "text-muted-foreground"} ${!isNew && value === "exchange" ? "hidden" : ""}`}
+                  >
+                    <input
+                      type="radio"
+                      name="damageModeChoice"
+                      value={value}
+                      className="sr-only"
+                      checked={damageMode === value}
+                      onChange={() => switchDamageMode(value)}
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
               <span className="text-muted-foreground text-xs">
-                Goes into damaged stock; the company is claimed
+                {exchange
+                  ? "No money either way. Damaged goods go to damaged stock; the company is claimed."
+                  : "Their value comes off this bill. Damaged goods go to damaged stock; the company is claimed."}
               </span>
             </header>
             <table className="w-full text-sm">
@@ -1114,53 +1174,60 @@ export function OrderEntry({
                   return (
                     <tr key={l.productId} className="border-b">
                       <td className="px-3 py-1">
+                        <span className="text-muted-foreground mr-1 text-xs">Damaged</span>
                         {product.name}{" "}
                         <span className="text-muted-foreground font-mono text-xs">
                           {product.code}
                         </span>
-                        <input type="hidden" name="damageProductId" value={l.productId} />
+                        <input
+                          type="hidden"
+                          name={exchange ? "exchangeProductId" : "damageProductId"}
+                          value={l.productId}
+                        />
                       </td>
                       <td className="w-28 px-3 py-1">
                         <Input
                           id={`dmg-qty-${l.productId}`}
-                          name="damageQuantity"
+                          name={exchange ? "exchangeQuantity" : "damageQuantity"}
                           inputMode="decimal"
                           autoComplete="off"
                           placeholder="dz or 6pk"
                           aria-label={`Damaged ${product.name}`}
                           value={l.qty}
-                          onChange={(e) =>
-                            setDamageLines((ls) =>
-                              ls.map((x) =>
-                                x.productId === l.productId ? { ...x, qty: e.target.value } : x,
-                              ),
-                            )
-                          }
+                          onChange={(e) => setDamagedQty(l.productId, e.target.value)}
                           className="h-8 text-right tabular-nums"
                         />
                       </td>
-                      <td className="w-32 px-3 py-1">
-                        <Input
-                          id={`dmg-rate-${l.productId}`}
-                          name="damageRate"
-                          inputMode="decimal"
-                          autoComplete="off"
-                          aria-label={`Rate of damaged ${product.name}`}
-                          title="What the customer pays per dozen; change it if agreed otherwise"
-                          value={damageRate(l)}
-                          onChange={(e) =>
-                            setDamageLines((ls) =>
-                              ls.map((x) =>
-                                x.productId === l.productId ? { ...x, rate: e.target.value } : x,
-                              ),
-                            )
-                          }
-                          className="h-8 text-right tabular-nums"
-                        />
-                      </td>
-                      <td className="w-32 px-3 py-1 text-right font-semibold tabular-nums">
-                        {damageValue(l) ? `−${formatMoney(damageValue(l).toFixed(2))}` : ""}
-                      </td>
+                      {exchange ? (
+                        <td className="w-64 px-3 py-1" />
+                      ) : (
+                        <>
+                          <td className="w-32 px-3 py-1">
+                            <Input
+                              id={`dmg-rate-${l.productId}`}
+                              name="damageRate"
+                              inputMode="decimal"
+                              autoComplete="off"
+                              aria-label={`Rate of damaged ${product.name}`}
+                              title="What the customer pays per dozen; change it if agreed otherwise"
+                              value={damageRate(l)}
+                              onChange={(e) =>
+                                setDamageLines((ls) =>
+                                  ls.map((x) =>
+                                    x.productId === l.productId
+                                      ? { ...x, rate: e.target.value }
+                                      : x,
+                                  ),
+                                )
+                              }
+                              className="h-8 text-right tabular-nums"
+                            />
+                          </td>
+                          <td className="w-32 px-3 py-1 text-right font-semibold tabular-nums">
+                            {damageValue(l) ? `−${formatMoney(damageValue(l).toFixed(2))}` : ""}
+                          </td>
+                        </>
+                      )}
                       <td className="w-8 px-2 py-1 text-center">
                         <button
                           type="button"
@@ -1200,6 +1267,13 @@ export function OrderEntry({
                             ? ls
                             : [...ls, { productId: p.id, qty: "", rate: null }],
                         );
+                        // An exchange is usually the same item: offered by itself, changeable.
+                        if (exchange)
+                          setGivenLines((gs) =>
+                            gs.some((g) => g.productId === p.id)
+                              ? gs
+                              : [...gs, { productId: p.id, qty: "", same: true }],
+                          );
                         setTimeout(
                           () =>
                             (
@@ -1212,12 +1286,117 @@ export function OrderEntry({
                     />
                   </td>
                 </tr>
+                {exchange ? (
+                  <>
+                    {givenLines.map((g) => {
+                      const product = productById.get(g.productId);
+                      if (!product) return null;
+                      return (
+                        <tr key={`give-${g.productId}`} className="border-b bg-emerald-500/5">
+                          <td className="px-3 py-1">
+                            <span className="mr-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                              Given
+                            </span>
+                            {product.name}{" "}
+                            <span className="text-muted-foreground font-mono text-xs">
+                              {product.code}
+                            </span>
+                            <input type="hidden" name="givenProductId" value={g.productId} />
+                          </td>
+                          <td className="w-28 px-3 py-1">
+                            <Input
+                              id={`give-qty-${g.productId}`}
+                              name="givenQuantity"
+                              inputMode="decimal"
+                              autoComplete="off"
+                              placeholder="dz or 6pk"
+                              aria-label={`Given ${product.name}`}
+                              value={g.qty}
+                              onChange={(e) =>
+                                setGivenLines((gs) =>
+                                  gs.map((x) =>
+                                    x.productId === g.productId
+                                      ? { ...x, qty: e.target.value, same: false }
+                                      : x,
+                                  ),
+                                )
+                              }
+                              className="h-8 text-right tabular-nums"
+                            />
+                          </td>
+                          <td className="w-64 px-3 py-1" />
+                          <td className="w-8 px-2 py-1 text-center">
+                            <button
+                              type="button"
+                              className="text-destructive hover:bg-destructive/10 rounded px-1.5 font-semibold"
+                              aria-label={`Remove given ${product.name}`}
+                              onClick={() =>
+                                setGivenLines((gs) => gs.filter((x) => x.productId !== g.productId))
+                              }
+                            >
+                              ×
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    <tr className="bg-emerald-500/5">
+                      <td className="px-3 py-1.5" colSpan={5}>
+                        <Combobox
+                          label="Item given in exchange"
+                          hideLabel
+                          floating
+                          tabPicks
+                          inputRef={givenSearch}
+                          inputClassName="h-8 bg-background"
+                          items={products}
+                          getKey={(p) => p.id}
+                          rank={(p, q) => rankText(q, p.code, p.name, p.companyName)}
+                          render={(p) => (
+                            <span>
+                              {p.name} <span className="font-mono text-xs">{p.code}</span>
+                              <span className="text-muted-foreground"> · {p.companyName}</span>
+                            </span>
+                          )}
+                          onSelect={(p) => {
+                            setGivenLines((gs) =>
+                              gs.some((x) => x.productId === p.id)
+                                ? gs
+                                : [...gs, { productId: p.id, qty: "", same: false }],
+                            );
+                            setTimeout(
+                              () =>
+                                (
+                                  document.getElementById(
+                                    `give-qty-${p.id}`,
+                                  ) as HTMLInputElement | null
+                                )?.focus(),
+                              0,
+                            );
+                          }}
+                          placeholder="Another item given instead? Code or name, then Enter"
+                        />
+                      </td>
+                    </tr>
+                  </>
+                ) : null}
               </tbody>
             </table>
             <p className="bg-muted/40 border-t px-4 py-1.5 text-right text-sm">
-              Bill {formatMoney(total.netAmount)} − damage{" "}
-              <strong className="tabular-nums">{formatMoney(damageTotal.toFixed(2))}</strong> ={" "}
-              <strong className="tabular-nums">{formatMoney(due.toFixed(2))}</strong> to pay
+              {exchange ? (
+                <>
+                  Exchange: goods for goods, <strong>no charge</strong>.{" "}
+                  {lines.length === 0
+                    ? "Nothing else on the bill: saving records just the exchange."
+                    : `The bill stays ${formatMoney(total.netAmount)}.`}
+                </>
+              ) : (
+                <>
+                  Bill {formatMoney(total.netAmount)} − damage{" "}
+                  <strong className="tabular-nums">{formatMoney(damageTotal.toFixed(2))}</strong> ={" "}
+                  <strong className="tabular-nums">{formatMoney(due.toFixed(2))}</strong> to pay
+                </>
+              )}
             </p>
           </section>
         ) : null}
@@ -1339,7 +1518,9 @@ export function OrderEntry({
                 ? "Saving…"
                 : counter
                   ? isNew
-                    ? "Save sale"
+                    ? lines.length === 0 && exchange
+                      ? "Save exchange"
+                      : "Save sale"
                     : "Save correction"
                   : isNew
                     ? "Book order"

@@ -152,6 +152,8 @@ export async function postDamageReturn(
     salesOrderId?: string;
     damaged: DamageLine[];
     replacements: DamageLine[];
+    /** An exchange at the counter: goods for goods, the customer's account is not touched. */
+    noCharge?: boolean;
   },
 ) {
   const customer = data.customer;
@@ -171,6 +173,7 @@ export async function postDamageReturn(
       returnDate: data.returnDate,
       damagedAmount,
       replacementAmount,
+      noCharge: data.noCharge ?? false,
       note: data.note,
       requestId: data.requestId,
       createdById: ctx.user.id,
@@ -245,7 +248,7 @@ export async function postDamageReturn(
   }
 
   // The customer's account: damaged value − replacements (credit, or a charge when negative).
-  if (!net.isZero()) {
+  if (!net.isZero() && !data.noCharge) {
     const what = [
       `${damaged.length} damaged item${damaged.length === 1 ? "" : "s"} ${formatMoney(damagedAmount)}`,
       replacements.length ? `given in exchange ${formatMoney(replacementAmount)}` : null,
@@ -500,7 +503,8 @@ export async function getDamageReturn(ctx: ServiceCtx, id: string) {
   );
   return {
     ...entry,
-    account: entry.damagedAmount.sub(entry.replacementAmount),
+    account: entry.noCharge ? D(0) : entry.damagedAmount.sub(entry.replacementAmount),
+    noCharge: entry.noCharge,
     damagedLines: entry.lines.filter((l) => l.kind === "DAMAGED"),
     replacementLines: entry.lines.filter((l) => l.kind === "REPLACEMENT"),
   };

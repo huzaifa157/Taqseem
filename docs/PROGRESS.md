@@ -2,6 +2,34 @@
 
 Running log of what has been built, decisions taken, and open items. Newest first.
 
+## Counter sale damage: take off the bill, or exchange with no charge — done
+
+Owner's report (2026-12-01): a customer exchanging damage for other items was being charged (the
+item had to go on the bill as a sale), and deducting damage should be simple.
+
+- The counter's **Damage / exchange** box has two modes:
+  - **Take off the bill**: as before, the damaged value comes off this bill.
+  - **Exchange (no charge)**: damaged items back, items given out, no money either way. Each
+    damaged item is offered back as the same item and quantity (follows until changed); another
+    item can be added instead. Works with nothing on the bill ("Save exchange" → the damage entry).
+- `DamageReturn.noCharge` (migration `20261201120000_damage_no_charge`): no ledger entry, the
+  bill and its "− Damage" ignore it, the damage page says "goods for goods, no charge". Stock and
+  company claims as for any damage. `createCounterExchange` for a visit that is only an exchange;
+  with a sale, the exchange is posted alongside it (cancelled with the sale).
+- The correction screen keeps only "Take off the bill".
+
+## Purchase rate follows purchases; warning when nothing is paid — done
+
+Owner's request (2026-12-01).
+
+- Saving a purchase (or goods receipt) sets each product's purchase rate to the rate paid, with a
+  price-history row from the purchase date and an audit row (`followPurchaseRates` in
+  `goods-receipts.ts`). A purchase dated before a newer purchase of the product does not change
+  it. Staff cannot type rates, so their purchases never change it.
+- New purchase: pressing Save (or Ctrl+Enter) with Paid now blank or 0 first shows "Nothing is paid
+  now. The whole bill, Rs …, goes on <company>'s account." with **Save without payment** (focused,
+  Enter saves) and **Enter payment** (goes to the Paid now box).
+
 ## Change a customer's balance — done
 
 Owner's report (2026-12-01): unable to edit a customer's balance. The opening balance field only
@@ -13,6 +41,10 @@ holds what they owed at the start, and "+ Add to balance" can only add.
   up or down; nothing earlier is edited. Owner and accountant (`payments.manage`), request id,
   audit (`src/server/services/payments/balance-adjust.ts`, tested).
 - The opening balance hint now points to Change balance.
+- Follow-up (2026-12-01): the balance in each row of the Customers list and the Ledgers page is a
+  button (owner and accountant): click → a small box in the row (should owe now, note, ✓ / ✕),
+  Enter saves, Esc closes; same correction entry (`BalanceCell`). On the Customers list the
+  statement moved to a small "Ledger" link next to the balance.
 
 ## Purchase company from the product; cancel a counter sale — done
 

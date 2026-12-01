@@ -260,6 +260,8 @@ export async function postGoodsReceipt(tx: TenantTx, ctx: ServiceCtx, data: Good
     });
   }
 
+  await followPurchaseRates(tx, ctx, receipt.id, data.receivedDate, lines);
+
   // Pending damage claims are deducted on this bill (SPEC §4), whole claims only.
   const pending = await tx.companyClaim.findMany({
     where: { companyId: company.id, status: "PENDING" },
@@ -410,4 +412,62 @@ export async function cancelGoodsReceipt(ctx: ServiceCtx, input: unknown) {
     });
     return after;
   });
+}
+
+/**
+ * The rate paid on a purchase becomes the product's purchase rate (owner's request, 2026-12-01),
+ * with a price-history row from the purchase date and an audit row. A purchase entered late does
+ * not undo a newer one: skipped when a later purchase of the product exists.
+ */
+async function followPurchaseRates(
+  tx: TenantTx,
+  ctx: ServiceCtx,
+  receiptId: string,
+  receivedDate: Date,
+  lines: {
+    product: { id: string; purchaseRate: Prisma.Decimal };
+    rate: Prisma.Decimal;
+  }[],
+) {
+  for (const line of lines) {
+    if (line.rate.eq(line.product.purchaseRate) || line.rate.lte(0)) continue;
+    const newer = await tx.goodsReceiptLine.findFirst({
+      where: {
+        productId: line.product.id,
+        goodsReceiptId: { not: receiptId },
+        goodsReceipt: { status: "POSTED", receivedDate: { gt: receivedDate } },
+      },
+      select: { id: true },
+    });
+    if (newer) continue;
+    const product = await tx.product.update({
+      where: { id: line.product.id },
+      data: { purchaseRate: line.rate },
+      include: { discountTiers: { orderBy: { minQuantity: "asc" } } },
+    });
+    await tx.productPriceHistory.create({
+      data: {
+        tenantId: ctx.user.tenantId,
+        productId: product.id,
+        purchaseRate: line.rate,
+        saleRate: product.saleRate,
+        discountType: product.discountType,
+        discountValue: product.discountValue,
+        discountTiers: product.discountTiers.map((t) => ({
+          minQuantity: t.minQuantity,
+          discountType: t.discountType,
+          discountValue: t.discountValue.toString(),
+        })),
+        effectiveFrom: receivedDate,
+        createdById: ctx.user.id,
+      },
+    });
+    await writeAudit(tx, ctx.user, {
+      action: "UPDATE",
+      entityType: "Product",
+      entityId: product.id,
+      oldValue: { purchaseRate: line.product.purchaseRate },
+      newValue: { purchaseRate: line.rate, from: "purchase", goodsReceiptId: receiptId },
+    });
+  }
 }

@@ -4,7 +4,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { formatMoney } from "@/lib/format";
 import { checkCredit } from "@/lib/sales";
 import { type CounterSaleInput, counterSaleSchema } from "@/lib/validation/sales";
-import { recordIdSchema } from "@/lib/validation/master";
+import { customerSchema, recordIdSchema } from "@/lib/validation/master";
 
 import { writeAudit } from "../../audit";
 import { assertCan } from "../../auth/permissions";
@@ -25,6 +25,7 @@ import {
   writeBillRevision,
 } from "./orders";
 import { postDamageReturn, priceDamage, reverseDamageEntry } from "../damage";
+import { createCustomerTx } from "../master/customers";
 import { customerPending, openOrdersTotal } from "./positions";
 import { postOrderBill, shortageNotes, stockOut, stockShortages } from "./post-bill";
 
@@ -44,6 +45,8 @@ const D = (v: Prisma.Decimal | number | string) => new Prisma.Decimal(v);
 export async function createCounterSale(ctx: ServiceCtx, input: unknown) {
   assertCan(ctx.user.role, "operations.manage");
   const data = counterSaleSchema.parse(input);
+  // Only an exchange (nothing sold) goes through createCounterExchange.
+  if (data.lines.length === 0) throw new ServiceError("Add at least one product");
   const paid = data.paidAmount ? D(data.paidAmount) : D(0);
   return ctx.db.$transaction(
     async (tx) => {
@@ -124,6 +127,19 @@ export async function createCounterSale(ctx: ServiceCtx, input: unknown) {
           })
         : null;
 
+      // Exchange (no charge): damaged goods back, other goods out, no money either way.
+      const exchange = data.exchanged.length
+        ? await postDamageReturn(tx, ctx, {
+            customer,
+            returnDate: data.saleDate,
+            note: `Exchanged at counter sale #${order.number}`,
+            salesOrderId: order.id,
+            damaged: data.exchanged,
+            replacements: data.given,
+            noCharge: true,
+          })
+        : null;
+
       const payment = paid.gt(0)
         ? await postCounterPayment(tx, ctx, data, paid, customer.id, order)
         : null;
@@ -141,6 +157,7 @@ export async function createCounterSale(ctx: ServiceCtx, input: unknown) {
           damage: damageEntry
             ? { number: damageEntry.number, amount: damageEntry.damagedAmount }
             : null,
+          ...(exchange ? { exchange: { number: exchange.number } } : {}),
           ...(beyondStock.length ? { soldBeyondStock: shortageNotes(beyondStock) } : {}),
         },
         requestId: data.requestId,
@@ -149,6 +166,53 @@ export async function createCounterSale(ctx: ServiceCtx, input: unknown) {
     },
     // Serializable: like dispatch, two sales at once must not both take the same stock.
     { timeout: 60_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+}
+
+/**
+ * A counter visit that is only an exchange: damaged goods come back, other goods go out, and no
+ * money changes hands (the customer's account is not touched). Posted as a damage entry marked
+ * "no charge"; a new customer typed at the counter is created first.
+ */
+export async function createCounterExchange(ctx: ServiceCtx, input: unknown) {
+  assertCan(ctx.user.role, "operations.manage");
+  const data = counterSaleSchema.parse(input);
+  if (data.exchanged.length === 0) throw new ServiceError("Add the damaged items to exchange.");
+  return ctx.db.$transaction(
+    async (tx) => {
+      if (data.requestId) {
+        const existing = await tx.damageReturn.findUnique({
+          where: { tenantId_requestId: { tenantId: ctx.user.tenantId, requestId: data.requestId } },
+          select: { id: true, number: true },
+        });
+        if (existing) return { id: existing.id, number: existing.number, repeated: true };
+      }
+      const customer = data.customerId
+        ? await tx.customer.findUnique({ where: { id: data.customerId } })
+        : await createCustomerTx(
+            tx,
+            ctx,
+            customerSchema.parse({
+              name: data.newCustomerName,
+              phone: data.newCustomerPhone ?? "",
+              whatsapp: data.newCustomerPhone ?? "",
+              type: "RETAILER",
+              areaId: data.newCustomerAreaId ?? "",
+            }),
+          );
+      if (!customer || !customer.isActive) throw new ServiceError("Choose an active customer.");
+      const entry = await postDamageReturn(tx, ctx, {
+        customer,
+        returnDate: data.saleDate,
+        note: data.note ?? "Exchanged at the counter",
+        requestId: data.requestId,
+        damaged: data.exchanged,
+        replacements: data.given,
+        noCharge: true,
+      });
+      return { id: entry.id, number: entry.number, repeated: false };
+    },
+    { timeout: 30_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );
 }
 
@@ -229,6 +293,8 @@ function sameDamage(
 export async function editCounterSale(ctx: ServiceCtx, id: string, input: unknown) {
   assertCan(ctx.user.role, "operations.manage");
   const data = counterSaleSchema.parse(input);
+  if (data.lines.length === 0)
+    throw new ServiceError("A sale needs at least one item. To undo the whole sale, cancel it.");
   const paid = data.paidAmount ? D(data.paidAmount) : D(0);
   return ctx.db.$transaction(
     async (tx) => {
@@ -285,7 +351,7 @@ export async function editCounterSale(ctx: ServiceCtx, id: string, input: unknow
 
       // Damage deducted from this bill ("− Damage"): kept when unchanged, else posted again.
       const oldDamage = await tx.damageReturn.findMany({
-        where: { salesOrderId: id, status: "POSTED" },
+        where: { salesOrderId: id, status: "POSTED", noCharge: false },
         include: { lines: { where: { kind: "DAMAGED" } } },
       });
       const oldDamageAmount = oldDamage.reduce((s, e) => s.add(e.damagedAmount), D(0));
@@ -518,7 +584,7 @@ export async function editCounterSale(ctx: ServiceCtx, id: string, input: unknow
 /** The damage deducted from a counter sale, as lines for the correction form. */
 export async function counterSaleDamage(ctx: ServiceCtx, orderId: string) {
   const entries = await ctx.db.damageReturn.findMany({
-    where: { salesOrderId: orderId, status: "POSTED" },
+    where: { salesOrderId: orderId, status: "POSTED", noCharge: false },
     include: { lines: { where: { kind: "DAMAGED" }, orderBy: { id: "asc" } } },
     orderBy: { createdAt: "asc" },
   });

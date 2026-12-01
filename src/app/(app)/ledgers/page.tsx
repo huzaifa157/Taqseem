@@ -7,11 +7,12 @@ import { Pagination } from "@/components/list/pagination";
 import { RequirePermission } from "@/components/layout/no-access";
 import { PageHeader } from "@/components/layout/page-header";
 import { AddToBalanceForm } from "@/components/payments/add-to-balance";
+import { BalanceCell } from "@/components/payments/balance-cell";
 import { formatMoney } from "@/lib/format";
 import { listParamsSchema } from "@/lib/list-params";
 import { can } from "@/server/auth/permissions";
 import { requireTenantContext } from "@/server/auth/session";
-import { addToBalanceAction } from "@/server/payment-actions";
+import { addToBalanceAction, changeCustomerBalanceAction } from "@/server/payment-actions";
 import { areasForOrders } from "@/server/services/master/areas";
 import { listCompanies } from "@/server/services/master/companies";
 import { listCustomers } from "@/server/services/master/customers";
@@ -123,7 +124,17 @@ async function Ledgers({ searchParams }: PageProps<"/ledgers">) {
                 </Td>
                 <Td>{c.area?.name ?? "—"}</Td>
                 <Td className="whitespace-nowrap">{c.phone ?? "—"}</Td>
-                <Td className="text-right tabular-nums">{formatMoney(c.balance)}</Td>
+                <Td className="text-right tabular-nums">
+                  {canAdd ? (
+                    <BalanceCell
+                      action={changeCustomerBalanceAction.bind(null, c.id)}
+                      balance={c.balance}
+                      name={c.name}
+                    />
+                  ) : (
+                    formatMoney(c.balance)
+                  )}
+                </Td>
                 <Td>
                   <Link
                     href={`/customers/${c.id}/statement`}

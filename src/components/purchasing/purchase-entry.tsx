@@ -69,6 +69,15 @@ export function PurchaseEntry({
   const [method, setMethod] = useState("CASH");
   const search = useRef<HTMLInputElement>(null);
   const focusAfter = useRef<string | null>(null);
+  // Saving with nothing paid asks first (owner's request): the whole bill goes on account.
+  const [askUnpaid, setAskUnpaid] = useState(false);
+  const unpaidOk = useRef(false);
+  const submitter = useRef<HTMLElement | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const confirmUnpaid = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (askUnpaid) confirmUnpaid.current?.focus();
+  }, [askUnpaid]);
 
   const companyProducts = products.filter((p) => p.companyId === companyId);
   const companyName = new Map(companies.map((c) => [c.id, c.name]));
@@ -108,7 +117,19 @@ export function PurchaseEntry({
 
   return (
     <form
+      ref={formRef}
       action={(fd) => formAction(withRequestId(fd))}
+      onSubmit={(e) => {
+        const nothingPaid = canPay && showRate && total > 0 && !(paidNow > 0);
+        if (nothingPaid && !unpaidOk.current) {
+          e.preventDefault();
+          submitter.current = (e.nativeEvent as SubmitEvent).submitter ?? null;
+          setAskUnpaid(true);
+          return;
+        }
+        unpaidOk.current = false;
+        setAskUnpaid(false);
+      }}
       onKeyDown={(e) => {
         const t = e.target as HTMLElement;
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -335,7 +356,10 @@ export function PurchaseEntry({
               placeholder="0"
               className="w-28 bg-transparent text-lg font-semibold tabular-nums outline-none"
               value={paid}
-              onChange={(e) => setPaid(e.target.value)}
+              onChange={(e) => {
+                setPaid(e.target.value);
+                setAskUnpaid(false);
+              }}
               aria-invalid={fieldError(state, "paidAmount") ? true : undefined}
             />
             <button
@@ -394,6 +418,43 @@ export function PurchaseEntry({
             <FieldError key={f} id={`${f}-error`} message={fieldError(state, f)} />
           ))}
         </fieldset>
+      ) : null}
+
+      {askUnpaid ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-3 rounded-xl border-2 border-amber-500 bg-amber-50 px-4 py-3 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100"
+        >
+          <p className="font-medium">
+            Nothing is paid now. The whole bill, Rs {formatMoney(total.toFixed(2))}, goes on{" "}
+            {companies.find((c) => c.id === companyId)?.name ?? "the company"}&apos;s account.
+          </p>
+          <div className="ml-auto flex gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              className="h-9"
+              onClick={() => {
+                setAskUnpaid(false);
+                document.getElementById("paidAmount")?.focus();
+              }}
+            >
+              Enter payment
+            </Button>
+            <Button
+              ref={confirmUnpaid}
+              type="button"
+              className="h-9"
+              onClick={() => {
+                unpaidOk.current = true;
+                const by = submitter.current;
+                formRef.current?.requestSubmit(by instanceof HTMLButtonElement ? by : undefined);
+              }}
+            >
+              Save without payment
+            </Button>
+          </div>
+        </div>
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">

@@ -7,11 +7,13 @@ import { Pagination } from "@/components/list/pagination";
 import { PageHeader } from "@/components/layout/page-header";
 import { Notice } from "@/components/master/notice";
 import { EditLink, LinkButton, StatusBadge } from "@/components/master/page-helpers";
+import { BalanceCell } from "@/components/payments/balance-cell";
 import { Button } from "@/components/ui/button";
 import { formatMoney } from "@/lib/format";
 import { filterParam, listParamsSchema } from "@/lib/list-params";
 import { can } from "@/server/auth/permissions";
 import { requireTenantContext } from "@/server/auth/session";
+import { changeCustomerBalanceAction } from "@/server/payment-actions";
 import { areaOptions } from "@/server/services/master/areas";
 import { listCustomers } from "@/server/services/master/customers";
 
@@ -26,6 +28,8 @@ export default async function CustomersPage({ searchParams }: PageProps<"/custom
   const [list, areas] = await Promise.all([listCustomers(ctx, params, sp), areaOptions(ctx)]);
   const canEdit = can(ctx.user.role, "masterData.manage");
   const canSeeLedger = can(ctx.user.role, "ledgers.view");
+  // Owner and accountant: click a balance to change it in place.
+  const canChangeBalance = can(ctx.user.role, "payments.manage");
   // The export takes the list's search and filters (not the page).
   const exportQuery = new URLSearchParams(
     (["q", "status", "areaId", "type"] as const).flatMap((k) => {
@@ -124,7 +128,22 @@ export default async function CustomersPage({ searchParams }: PageProps<"/custom
                 {c.creditLimit === null ? "No limit" : formatMoney(c.creditLimit)}
               </Td>
               <Td className="text-right font-medium tabular-nums">
-                {canSeeLedger ? (
+                {canChangeBalance ? (
+                  <span className="inline-flex items-center justify-end gap-2">
+                    <BalanceCell
+                      action={changeCustomerBalanceAction.bind(null, c.id)}
+                      balance={c.balance}
+                      name={c.name}
+                    />
+                    <Link
+                      href={`/customers/${c.id}/statement`}
+                      className="text-muted-foreground text-xs underline underline-offset-4"
+                      title="Open statement (ledger)"
+                    >
+                      Ledger
+                    </Link>
+                  </span>
+                ) : canSeeLedger ? (
                   <Link
                     href={`/customers/${c.id}/statement`}
                     className="underline decoration-dotted underline-offset-4 hover:decoration-solid"

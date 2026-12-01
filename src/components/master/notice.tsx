@@ -10,6 +10,7 @@ const NOTICES: Record<string, string> = {
   sold: "Counter sale saved. Stock is out and the bill is posted to the customer ledger.",
   corrected: "Counter sale corrected. The bill has a new revision; print it again.",
   cancelled: "Order cancelled. Its stock is free again.",
+  exchanged: "Exchange saved: damaged goods back, the other goods given, no charge.",
   "sale-cancelled":
     "Counter sale cancelled. The stock is back, the bill is off the customer's account and the payment is reversed.",
   approved: "Approved past the credit limit.",

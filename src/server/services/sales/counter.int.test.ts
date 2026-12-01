@@ -19,7 +19,12 @@ import { createGoodsReceipt } from "../purchasing/goods-receipts";
 import { dailyReport } from "../reports/daily";
 import { productsSold, soldRange } from "../reports/products-sold";
 import { getBillView } from "./bills";
-import { cancelCounterSale, createCounterSale, editCounterSale } from "./counter";
+import {
+  cancelCounterSale,
+  createCounterExchange,
+  createCounterSale,
+  editCounterSale,
+} from "./counter";
 import { listSalesOrders } from "./orders";
 import { customerPending, openOrdersTotal } from "./positions";
 
@@ -361,6 +366,77 @@ describe("counter sale", () => {
     ]);
     // Nothing owed: the damage paid for the new dozen.
     expect((await customerPending(t.ctx.db, order.customerId)).total.toFixed(2)).toBe("0.00");
+  });
+
+  describe("exchanging damage at the counter (no charge)", () => {
+    const damagedStock = async () =>
+      (
+        await t.ctx.db.stockMovement.aggregate({
+          where: { productId: t.chips.id, bucket: "DAMAGED" },
+          _sum: { quantity: true },
+        })
+      )._sum.quantity ?? 0;
+
+    it("swaps goods for goods with the sale: the bill and the account are not touched", async () => {
+      // 2 dz sold (448, paid); 1 dz damaged chips exchanged for 1 dz good chips.
+      const r = await createCounterSale(
+        t.ctx,
+        sale("2", {
+          paidAmount: "448",
+          method: "CASH",
+          exchanged: [{ productId: t.chips.id, quantity: "1" }],
+          given: [{ productId: t.chips.id, quantity: "1" }],
+        }),
+      );
+      // Only the opening balance is owed: the exchange charged nothing and credited nothing.
+      expect((await customerPending(t.ctx.db, t.customer.id)).total.toFixed(2)).toBe("4000.00");
+      const entry = await t.ctx.db.damageReturn.findFirstOrThrow({ where: { salesOrderId: r.id } });
+      expect(entry.noCharge).toBe(true);
+      expect(await t.ctx.db.ledgerEntry.count({ where: { referenceType: "DamageReturn" } })).toBe(
+        0,
+      );
+      // The bill shows no damage deducted.
+      const view = await getBillView(t.ctx, r.id);
+      expect(view.damage.amount.toFixed(2)).toBe("0.00");
+      // Stock: 2 + 1 dz out of saleable, 1 dz into damaged; the company is claimed.
+      expect(await onHand()).toBe(27 * 12);
+      expect(await damagedStock()).toBe(12);
+      expect(await t.ctx.db.companyClaim.count({ where: { damageReturnId: entry.id } })).toBe(1);
+    });
+
+    it("can be only an exchange, with nothing sold", async () => {
+      const r = await createCounterExchange(t.ctx, {
+        customerId: t.customer.id,
+        saleDate: DAY,
+        lines: [],
+        exchanged: [{ productId: t.chips.id, quantity: "6pk" }],
+        given: [{ productId: t.chips.id, quantity: "6pk" }],
+      });
+      const entry = await t.ctx.db.damageReturn.findUniqueOrThrow({ where: { id: r.id } });
+      expect([entry.noCharge, entry.salesOrderId]).toEqual([true, null]);
+      expect(await t.ctx.db.salesOrder.count()).toBe(0);
+      expect((await customerPending(t.ctx.db, t.customer.id)).total.toFixed(2)).toBe("4000.00");
+      expect(await onHand()).toBe(30 * 12 - 6);
+    });
+
+    it("needs what is given, and a bill for damage taken off it", async () => {
+      await expect(
+        createCounterExchange(t.ctx, {
+          customerId: t.customer.id,
+          saleDate: DAY,
+          lines: [],
+          exchanged: [{ productId: t.chips.id, quantity: "1" }],
+        }),
+      ).rejects.toThrow(/takes in exchange/);
+      await expect(
+        createCounterSale(t.ctx, {
+          customerId: t.customer.id,
+          saleDate: DAY,
+          lines: [],
+          damaged: [{ productId: t.chips.id, quantity: "1" }],
+        }),
+      ).rejects.toThrow(/Choose Exchange instead/);
+    });
   });
 
   describe("cancelling a sale made by mistake", () => {

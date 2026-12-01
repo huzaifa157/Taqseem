@@ -93,7 +93,9 @@ export default async function DamageEntryPage({ params, searchParams }: PageProp
         <Lines title="Given in exchange" rows={d.replacementLines} total={d.replacementAmount} />
       ) : null}
       <p className="text-lg">
-        {d.account.isZero() ? (
+        {d.noCharge ? (
+          "Exchange at the counter: goods for goods, no charge. The customer's account did not change."
+        ) : d.account.isZero() ? (
           "Customer's account: no change (an exchange of the same value)."
         ) : d.account.gt(0) ? (
           <>

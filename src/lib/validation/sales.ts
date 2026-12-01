@@ -27,6 +27,18 @@ export const salesOrderLineSchema = z.object({
   discount: optionalMoneySchema("discount"),
 });
 
+const noRepeats = (lines: { productId: string }[], ctx: z.RefinementCtx) => {
+  const seen = new Set<string>();
+  lines.forEach((l, i) => {
+    if (seen.has(l.productId))
+      ctx.addIssue({ code: "custom", path: [i, "productId"], message: "A product appears twice" });
+    seen.add(l.productId);
+  });
+};
+
+/** A counter sale may have no bill lines when it is only an exchange of damaged goods. */
+const counterLinesSchema = z.array(salesOrderLineSchema).max(200).superRefine(noRepeats);
+
 const orderLinesSchema = z
   .array(salesOrderLineSchema)
   .min(1, "Add at least one product")
@@ -113,11 +125,15 @@ export const counterSaleSchema = z
     saleDate: dateSchema("sale date"),
     note: optionalText(500),
     allowOverCredit: allowOverCreditSchema,
-    lines: orderLinesSchema,
+    lines: counterLinesSchema,
     /** Rupees off the whole bill (blank: none). */
     specialDiscount: optionalMoneySchema("special discount"),
     /** Damaged goods the customer brought back, deducted from this bill ("− Damage"). */
     damaged: z.array(damageLineSchema).max(100).default([]),
+    /** Exchange (no charge): damaged goods brought back … */
+    exchanged: z.array(damageLineSchema).max(100).superRefine(noRepeats).default([]),
+    /** … and the goods given for them. No money either way. */
+    given: z.array(damageLineSchema).max(100).superRefine(noRepeats).default([]),
     /** Paid at the counter (blank: all on account). */
     paidAmount: optionalMoneySchema("amount paid"),
     method: z.enum(PAYMENT_METHODS).default("CASH"),
@@ -128,6 +144,26 @@ export const counterSaleSchema = z
   })
   .superRefine((s, ctx) => {
     requireCustomer(s, ctx);
+    if (s.lines.length === 0 && s.exchanged.length === 0)
+      ctx.addIssue({ code: "custom", path: ["lines"], message: "Add at least one product" });
+    if (s.lines.length === 0 && s.damaged.length > 0)
+      ctx.addIssue({
+        code: "custom",
+        path: ["damaged"],
+        message: "Damage can come off a bill only when the bill has items. Choose Exchange instead.",
+      });
+    if (s.exchanged.length > 0 && s.given.length === 0)
+      ctx.addIssue({
+        code: "custom",
+        path: ["given"],
+        message: "Add what the customer takes in exchange",
+      });
+    if (s.exchanged.length === 0 && s.given.length > 0)
+      ctx.addIssue({
+        code: "custom",
+        path: ["exchanged"],
+        message: "Add the damaged items the customer brought back",
+      });
     if (!s.paidAmount || Number(s.paidAmount) <= 0 || s.method !== "CHEQUE") return;
     if (!s.chequeNo)
       ctx.addIssue({ code: "custom", path: ["chequeNo"], message: "Enter the cheque number" });

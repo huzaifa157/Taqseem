@@ -1349,6 +1349,8 @@ model DamageReturn {
   damagedAmount     Decimal       @db.Decimal(14, 2)
   /// Value of the goods given in exchange (charged to the customer).
   replacementAmount Decimal       @db.Decimal(14, 2)
+  /// An exchange at the counter: goods for goods, no money either way (the account is untouched).
+  noCharge          Boolean       @default(false)
   status            PostingStatus @default(POSTED)
   reversedAt        DateTime?
   reversalReason    String?
