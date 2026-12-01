@@ -147,6 +147,8 @@ export function OrderEntry({
     lines?: Line[];
     /** Rupees off the whole bill, as saved (blank: none). */
     specialDiscount?: string;
+    /** "Book returned goods again": the returned order these goods came back on. */
+    resentFromId?: string;
     /** Correcting a counter sale: the damage already deducted from it. */
     damage?: { productId: string; qty: string; rate: string | null }[];
     /** Correcting a counter sale: what was paid at the counter (`full`: the whole bill). */
@@ -536,6 +538,9 @@ export function OrderEntry({
       className="space-y-3"
     >
       <input type="hidden" name="customerId" value={customerId} />
+      {initial.resentFromId ? (
+        <input type="hidden" name="resentFromId" value={initial.resentFromId} />
+      ) : null}
       {newCustomer && !newArea ? (
         <input type="hidden" name="warehouseId" value={newWarehouseId ?? ""} />
       ) : null}

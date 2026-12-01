@@ -25,7 +25,16 @@ export type PlannableOrder = {
   needsCreditApproval: boolean;
   quantity: number;
   amount: string;
+  /** Booked for another day (YYYY-MM-DD): it moves to the trip's day when added. */
+  otherDate?: string | null;
+  /** Returned goods to send again: the day they came back (YYYY-MM-DD). */
+  returnedOn?: string;
 };
+
+const shortDate = (iso: string) =>
+  new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" }).format(
+    new Date(`${iso}T00:00:00Z`),
+  );
 
 type Bike = {
   id: string;
@@ -40,10 +49,12 @@ export function OrderPicker({
   orders,
   capacity,
   name = "orderIds",
+  emptyText = "No booked orders waiting.",
 }: {
   orders: PlannableOrder[];
   capacity: number | null;
   name?: string;
+  emptyText?: string;
 }) {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const load = orders.filter((o) => checked.has(o.id)).reduce((s, o) => s + o.quantity, 0);
@@ -55,8 +66,7 @@ export function OrderPicker({
       else next.delete(id);
       return next;
     });
-  if (orders.length === 0)
-    return <p className="text-muted-foreground text-sm">No booked orders waiting for this date.</p>;
+  if (orders.length === 0) return <p className="text-muted-foreground text-sm">{emptyText}</p>;
   return (
     <div className="space-y-2">
       <p className="text-sm" aria-live="polite">
@@ -87,8 +97,19 @@ export function OrderPicker({
           <tbody>
             {orders.map((o, i) => {
               const area = o.areaName ?? "No area";
-              const header = i === 0 || area !== (orders[i - 1]!.areaName ?? "No area");
+              const prev = orders[i - 1];
+              // Orders booked for other days come after this day's, under their own heading.
+              const otherStart = Boolean(o.otherDate) && (i === 0 || !prev?.otherDate);
+              const header = i === 0 || otherStart || area !== (prev!.areaName ?? "No area");
               return [
+                otherStart ? (
+                  <tr key={`other-${o.id}`} className="bg-amber-500/10">
+                    <td colSpan={5} className="px-3 py-1.5 text-xs font-semibold">
+                      Booked for other days (not sent yet): ticking one moves it to this trip&apos;s
+                      date
+                    </td>
+                  </tr>
+                ) : null,
                 header ? (
                   <tr key={`area-${o.id}`} className="bg-muted/30">
                     <td colSpan={5} className="px-3 py-1 text-xs font-semibold">
@@ -110,6 +131,16 @@ export function OrderPicker({
                   </td>
                   <td className="px-3 py-1.5">
                     #{o.number}
+                    {o.otherDate ? (
+                      <span className="ml-2 rounded bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium">
+                        for {shortDate(o.otherDate)}
+                      </span>
+                    ) : null}
+                    {o.returnedOn ? (
+                      <span className="ml-2 rounded bg-sky-500/15 px-1.5 py-0.5 text-xs font-medium">
+                        returned {shortDate(o.returnedOn)}
+                      </span>
+                    ) : null}
                     {o.needsCreditApproval ? (
                       <span className="text-destructive ml-2 text-xs font-medium">
                         needs owner approval
@@ -231,19 +262,23 @@ export function AddOrdersForm({
   action,
   orders,
   capacity,
+  submitLabel = "Add ticked orders",
+  emptyText,
 }: {
   action: (state: ActionState, formData: FormData) => Promise<ActionState>;
   orders: PlannableOrder[];
   capacity: number;
+  submitLabel?: string;
+  emptyText?: string;
 }) {
   const [state, formAction, pending] = useActionState(action, idleState);
   return (
     <form action={formAction} className="space-y-3">
-      <OrderPicker orders={orders} capacity={capacity} />
+      <OrderPicker orders={orders} capacity={capacity} emptyText={emptyText} />
       {orders.length > 0 ? (
         <div className="flex items-center gap-3">
           <Button type="submit" variant="secondary" disabled={pending}>
-            Add ticked orders
+            {submitLabel}
           </Button>
           <FormMessage state={state} />
         </div>

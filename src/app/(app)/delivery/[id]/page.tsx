@@ -22,10 +22,16 @@ import {
   changeTripDateAction,
   dispatchTripAction,
   removeOrderFromTripAction,
+  resendReturnsAction,
   setTripDriverAction,
   undoDispatchAction,
 } from "@/server/delivery-actions";
-import { bookedOrdersFor, getTrip, tripFormOptions } from "@/server/services/delivery/trips";
+import {
+  bookedOrdersFor,
+  getTrip,
+  returnsToResend,
+  tripFormOptions,
+} from "@/server/services/delivery/trips";
 
 export const metadata: Metadata = { title: "Trip" };
 
@@ -35,7 +41,12 @@ export default async function TripPage({ params, searchParams }: PageProps<"/del
   const trip = await orNotFound(getTrip(ctx, id));
   const planned = trip.status === "PLANNED";
   const out = trip.status === "DISPATCHED" || trip.status === "RECONCILED";
-  const addable = planned ? await bookedOrdersFor(ctx, trip.tripDate, trip.warehouseId) : [];
+  const [addable, returns] = planned
+    ? await Promise.all([
+        bookedOrdersFor(ctx, trip.tripDate, trip.warehouseId),
+        returnsToResend(ctx, trip.warehouseId, trip.tripDate),
+      ])
+    : [[], []];
   // The driver can be set or changed until day-end is done.
   const driverEditable = trip.status === "PLANNED" || trip.status === "DISPATCHED";
   const { staff } = driverEditable ? await tripFormOptions(ctx) : { staff: [] };
@@ -238,6 +249,15 @@ export default async function TripPage({ params, searchParams }: PageProps<"/del
                 </Td>
                 <Td className="text-right whitespace-nowrap">
                   {planned ? (
+                    <Link
+                      href={`/orders/${o.id}/edit`}
+                      className="hover:bg-muted mr-2 inline-flex h-9 items-center rounded-md border px-3 text-sm font-medium"
+                      title={`Change the items or dozens of order #${o.number}`}
+                    >
+                      Edit
+                    </Link>
+                  ) : null}
+                  {planned ? (
                     <ConfirmAction
                       action={removeOrderFromTripAction.bind(null, id, o.id)}
                       label="Remove"
@@ -251,6 +271,15 @@ export default async function TripPage({ params, searchParams }: PageProps<"/del
                       {o.reconciledAt ? "View day-end" : "Enter day-end"}
                     </Link>
                   ) : null}
+                  {o.status === "RETURNED" || o.status === "PARTIALLY_DELIVERED" ? (
+                    <Link
+                      href={`/orders/new?again=${o.id}`}
+                      className="ml-3 text-sm underline underline-offset-4"
+                      title="Book what came back as a new order, for the next trip"
+                    >
+                      Book again
+                    </Link>
+                  ) : null}
                 </Td>
               </tr>
             ))}
@@ -261,12 +290,30 @@ export default async function TripPage({ params, searchParams }: PageProps<"/del
       {planned ? (
         <section aria-labelledby="add-heading" className="space-y-2">
           <h2 id="add-heading" className="font-medium">
-            Add booked orders for {formatDate(trip.tripDate)}
+            Add booked orders (for {formatDate(trip.tripDate)}, or not sent yet)
           </h2>
           <AddOrdersForm
             action={addOrdersToTripAction.bind(null, id)}
             capacity={Math.max(trip.bike.capacity - trip.totals.load, 0)}
             orders={addable.map((o) => ({ ...o, amount: o.amount.toFixed(2) }))}
+          />
+        </section>
+      ) : null}
+
+      {planned && returns.length > 0 ? (
+        <section aria-labelledby="returns-heading" className="space-y-2">
+          <h2 id="returns-heading" className="font-medium">
+            Returned from earlier trips: send again
+          </h2>
+          <p className="text-muted-foreground text-sm">
+            Tick to put the returned goods on this trip. Each becomes a new order (and bill) with
+            just the returned dozens; the earlier order stays as it was.
+          </p>
+          <AddOrdersForm
+            action={resendReturnsAction.bind(null, id)}
+            capacity={Math.max(trip.bike.capacity - trip.totals.load, 0)}
+            orders={returns}
+            submitLabel="Send ticked returns on this trip"
           />
         </section>
       ) : null}

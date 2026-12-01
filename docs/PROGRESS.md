@@ -2,6 +2,30 @@
 
 Running log of what has been built, decisions taken, and open items. Newest first.
 
+## Trips take orders booked for other days — done
+
+Owner's report (2026-12-01): orders could be removed from a trip but earlier orders could not be
+added back. A trip only offered and accepted booked orders dated the trip's own day.
+
+- Plan a trip and a planned trip's "Add booked orders" now also list booked orders for other days
+  (not sent on their day, or to send early), after the day's own under "Booked for other days",
+  each marked "for 21 Nov". Ticking one moves its delivery date to the trip's day (the audit keeps
+  the old date). Another warehouse is still refused.
+- **Book returned goods again** (owner, 2026-12-01: "can trip 15 take trip 14's returned order?"):
+  a returned or partly delivered order cannot go on another trip (its goods are back in stock and
+  its bill was cut at day-end). The order page ("Book returned goods again") and the trip's stop
+  list ("Book again") open a new order for the same customer with exactly the returned quantities
+  and a note; once booked it can be added to the next trip (`returnedGoods`, tested).
+- A planned trip's stops have an **Edit** button next to Remove (the order's items and dozens);
+  before, only the order number was a link.
+- **Send returns straight on a trip** (owner, 2026-12-02): a planned trip lists "Returned from
+  earlier trips: send again" (returned / partly delivered orders of its warehouse, last 60 days,
+  not re-sent yet, tagged "returned 29 Nov"). Ticking and sending creates a new order per return
+  (same customer, returned dozens and discounts, the trip's day) and plans it on the trip
+  (`resendReturnsOnTrip`). `SalesOrder.resentFromId` (migration
+  `20261202120000_order_resent_from`) links it to the earlier order, so returns are re-sent once
+  (also checked for "Book returned goods again"). The earlier order, bill and stock are untouched.
+
 ## Counter sale damage: take off the bill, or exchange with no charge — done
 
 Owner's report (2026-12-01): a customer exchanging damage for other items was being charged (the

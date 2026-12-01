@@ -11,7 +11,8 @@ import { saveSalesOrderAction } from "@/server/sales-actions";
 import { parseDateRange } from "@/server/services/purchasing/filters";
 import { areasForOrders } from "@/server/services/master/areas";
 import { warehouseOptions } from "@/server/services/master/warehouses";
-import { customersForOrders } from "@/server/services/sales/orders";
+import { customersForOrders, returnedGoods } from "@/server/services/sales/orders";
+import { quantityText } from "@/lib/units";
 import { addToBalanceAction } from "@/server/payment-actions";
 
 export const metadata: Metadata = { title: "New order" };
@@ -21,7 +22,9 @@ export default async function NewOrderPage({ searchParams }: PageProps<"/orders/
   const { notice, last } = sp;
   const ctx = await requireTenantContext("operations.manage");
   const lastId = filterParam(sp, "last");
-  const [customers, warehouses, lastOrder, areas] = await Promise.all([
+  // "Book returned goods again" from a returned order: its customer and what came back.
+  const againId = filterParam(sp, "again");
+  const [customers, warehouses, lastOrder, areas, again] = await Promise.all([
     customersForOrders(ctx),
     warehouseOptions(ctx),
     lastId
@@ -31,11 +34,12 @@ export default async function NewOrderPage({ searchParams }: PageProps<"/orders/
         })
       : null,
     areasForOrders(ctx),
+    againId ? returnedGoods(ctx, againId) : null,
   ]);
   const today = businessToday();
   // ?date= keeps the delivery date of the order just saved; ?customerId= starts with a customer.
   const date = parseDateRange({ from: sp.date }).from;
-  const customerId = filterParam(sp, "customerId");
+  const customerId = again?.customerId ?? filterParam(sp, "customerId");
   return (
     <>
       <OrderEntry
@@ -64,7 +68,7 @@ export default async function NewOrderPage({ searchParams }: PageProps<"/orders/
             }
           />
         }
-        key={`${String(last ?? "")}:${customerId ?? ""}`}
+        key={`${String(last ?? "")}:${customerId ?? ""}:${againId ?? ""}`}
         action={saveSalesOrderAction.bind(null, null)}
         customers={customers}
         warehouses={warehouses}
@@ -75,6 +79,17 @@ export default async function NewOrderPage({ searchParams }: PageProps<"/orders/
           orderDate: toDateInput(today),
           deliveryDate: toDateInput(date ?? addDays(today, 1)),
           customerId: customers.some((c) => c.id === customerId) ? customerId : undefined,
+          ...(again
+            ? {
+                note: `Returned goods of order #${again.number}, sent again`,
+                resentFromId: againId ?? undefined,
+                lines: again.lines.map((l) => ({
+                  productId: l.productId,
+                  qty: quantityText(l.quantity),
+                  discount: l.discount,
+                })),
+              }
+            : {}),
         }}
       />
     </>

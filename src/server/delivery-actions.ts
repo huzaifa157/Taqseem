@@ -19,6 +19,7 @@ import {
   dispatchTrip,
   removeOrderFromTrip,
   setTripDriver,
+  resendReturnsOnTrip,
   undoDispatch,
 } from "./services/delivery/trips";
 import { changeTripDate } from "./services/delivery/trip-date";
@@ -60,6 +61,22 @@ export async function addOrdersToTripAction(
   });
   if (result.status !== "success") return result;
   revalidatePath("/delivery");
+  redirect(`/delivery/${tripId}?notice=saved`);
+}
+
+/** Sends returned goods of earlier orders again on this planned trip (new orders). */
+export async function resendReturnsAction(
+  tripId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction<undefined>(async () => {
+    const ctx = await requireTenantContext("operations.manage");
+    await resendReturnsOnTrip(ctx, { ...tripInput(formData), tripId });
+  });
+  if (result.status !== "success") return result;
+  revalidatePath("/delivery");
+  revalidatePath("/orders");
   redirect(`/delivery/${tripId}?notice=saved`);
 }
 

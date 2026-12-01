@@ -21,6 +21,8 @@ import { customerBalances } from "../master/opening-balances";
 import { found, nextDocumentNumber, reverseLedgerFor } from "../posting";
 import type { DateRange } from "../purchasing/filters";
 import { postOrderBill, shortageNotes, stockOut, stockShortages } from "../sales/post-bill";
+import { bookOrder } from "../sales/orders";
+import { businessToday } from "@/lib/dates";
 
 // Delivery trips (SPEC §7, Phase 1): staff put a day's booked orders on a bike with a driver (the
 // orders become Planned), print the loading sheet and bills, then dispatch. Dispatch, in one
@@ -58,8 +60,6 @@ async function checkTripParts(
       throw new ServiceError(
         `Order #${o.number} is not waiting for delivery (it may already be on a trip).`,
       );
-    if (o.deliveryDate.getTime() !== input.tripDate.getTime())
-      throw new ServiceError(`Order #${o.number} is for another delivery date.`);
   }
   const warehouseId = tripWarehouseId ?? bike.warehouseId ?? orders[0]?.warehouseId;
   const elsewhere = orders.find((o) => o.warehouseId !== warehouseId);
@@ -94,26 +94,35 @@ export async function createTrip(ctx: ServiceCtx, input: unknown) {
         createdById: ctx.user.id,
       },
     });
-    await planOrders(tx, trip.id, data.orderIds);
+    const moved = await planOrders(tx, trip.id, data.orderIds, trip.tripDate);
     await writeAudit(tx, ctx.user, {
       action: "CREATE",
       entityType: "DeliveryTrip",
       entityId: trip.id,
-      newValue: { ...trip, orderIds: data.orderIds },
+      newValue: { ...trip, orderIds: data.orderIds, ...(moved.length ? { movedDate: moved } : {}) },
       requestId: data.requestId,
     });
     return trip;
   });
 }
 
-/** Booked → Planned on this trip. The status condition stops two trips taking the same order. */
-async function planOrders(tx: TenantTx, tripId: string, orderIds: string[]) {
+/**
+ * Booked → Planned on this trip. The status condition stops two trips taking the same order. An
+ * order booked for another day (one that did not go out, or one sent early) moves to the trip's
+ * day; returns those moves for the audit.
+ */
+async function planOrders(tx: TenantTx, tripId: string, orderIds: string[], tripDate: Date) {
+  const moved = await tx.salesOrder.findMany({
+    where: { id: { in: orderIds }, status: "BOOKED", deliveryDate: { not: tripDate } },
+    select: { number: true, deliveryDate: true },
+  });
   const { count } = await tx.salesOrder.updateMany({
     where: { id: { in: orderIds }, status: "BOOKED" },
-    data: { status: "PLANNED", tripId },
+    data: { status: "PLANNED", tripId, deliveryDate: tripDate },
   });
   if (count !== orderIds.length)
     throw new ServiceError("Some orders were just put on another trip. Reload the page.");
+  return moved.map((o) => ({ order: o.number, from: o.deliveryDate, to: tripDate }));
 }
 
 async function plannedTrip(tx: TenantTx, id: string) {
@@ -129,12 +138,12 @@ export async function addOrdersToTrip(ctx: ServiceCtx, input: unknown) {
   return ctx.db.$transaction(async (tx) => {
     const trip = await plannedTrip(tx, data.tripId);
     await checkTripParts(tx, { ...trip, orderIds: data.orderIds }, trip.warehouseId);
-    await planOrders(tx, trip.id, data.orderIds);
+    const moved = await planOrders(tx, trip.id, data.orderIds, trip.tripDate);
     await writeAudit(tx, ctx.user, {
       action: "UPDATE",
       entityType: "DeliveryTrip",
       entityId: trip.id,
-      newValue: { addedOrderIds: data.orderIds },
+      newValue: { addedOrderIds: data.orderIds, ...(moved.length ? { movedDate: moved } : {}) },
     });
   });
 }
@@ -554,10 +563,14 @@ export async function getDriverSheet(ctx: ServiceCtx, id: string) {
 }
 
 /** Booked orders for a delivery date (optionally one warehouse), for planning a trip. */
+/**
+ * Booked orders that can go on a trip for `date`: that day's first, then those booked for another
+ * day (not sent yet, or to send early), marked with their date; they move to the trip's day.
+ */
 export async function bookedOrdersFor(ctx: ServiceCtx, date: Date, warehouseId?: string) {
   assertCan(ctx.user.role, "operations.manage");
   const rows = await ctx.db.salesOrder.findMany({
-    where: { status: "BOOKED", deliveryDate: date, ...(warehouseId ? { warehouseId } : {}) },
+    where: { status: "BOOKED", ...(warehouseId ? { warehouseId } : {}) },
     include: {
       customer: {
         select: {
@@ -586,9 +599,16 @@ export async function bookedOrdersFor(ctx: ServiceCtx, date: Date, warehouseId?:
       needsCreditApproval: o.needsCreditApproval,
       quantity: o.lines.reduce((s, l) => s + l.quantity, 0),
       amount: o.bill?.netAmount ?? D(0),
+      /** Booked for another day (YYYY-MM-DD), or null for this day. */
+      otherDate:
+        o.deliveryDate.getTime() === date.getTime()
+          ? null
+          : o.deliveryDate.toISOString().slice(0, 10),
     }))
     .sort(
       (a, b) =>
+        Number(a.otherDate !== null) - Number(b.otherDate !== null) ||
+        (a.otherDate ?? "").localeCompare(b.otherDate ?? "") ||
         a.warehouseName.localeCompare(b.warehouseName) ||
         a.areaSort - b.areaSort ||
         (a.areaName ?? "").localeCompare(b.areaName ?? "") ||
@@ -619,4 +639,113 @@ export async function tripFormOptions(ctx: ServiceCtx) {
     }),
   ]);
   return { bikes, staff };
+}
+
+/**
+ * Goods returned at day-end (returned or partly delivered orders of this warehouse, last 60 days)
+ * that have not been sent again yet: offered on a planned trip to send again.
+ */
+export async function returnsToResend(ctx: ServiceCtx, warehouseId: string, tripDate: Date) {
+  assertCan(ctx.user.role, "operations.manage");
+  const since = new Date(tripDate.getTime() - 60 * 86_400_000);
+  const rows = await ctx.db.salesOrder.findMany({
+    where: {
+      warehouseId,
+      status: { in: ["RETURNED", "PARTIALLY_DELIVERED"] },
+      deliveryDate: { gte: since, lte: tripDate },
+      lines: { some: { returnedQuantity: { gt: 0 } } },
+    },
+    orderBy: [{ deliveryDate: "desc" }, { number: "desc" }],
+    include: {
+      customer: { select: { name: true, shopName: true, area: { select: { name: true } } } },
+      warehouse: { select: { name: true } },
+      lines: { where: { returnedQuantity: { gt: 0 } } },
+    },
+  });
+  const resent = new Set(
+    (
+      await ctx.db.salesOrder.findMany({
+        where: { resentFromId: { in: rows.map((o) => o.id) }, status: { not: "CANCELLED" } },
+        select: { resentFromId: true },
+      })
+    ).map((o) => o.resentFromId),
+  );
+  return rows
+    .filter((o) => !resent.has(o.id))
+    .map((o) => ({
+      id: o.id,
+      number: o.number,
+      warehouseId: o.warehouseId,
+      warehouseName: o.warehouse.name,
+      customerName: o.customer.name,
+      shopName: o.customer.shopName,
+      areaName: o.customer.area?.name ?? null,
+      needsCreditApproval: false,
+      quantity: o.lines.reduce((s, l) => s + l.returnedQuantity, 0),
+      // What the returned goods were billed at (the line's amount per packet).
+      amount: o.lines
+        .reduce(
+          (s, l) => s.add(l.netAmount.mul(l.returnedQuantity).div(Math.max(l.quantity, 1))),
+          D(0),
+        )
+        .toFixed(2),
+      returnedOn: o.deliveryDate.toISOString().slice(0, 10),
+    }));
+}
+
+/**
+ * Sends returned goods again on a planned trip: for each ticked returned order, a new order for
+ * the same customer with exactly the returned quantities (and their discounts), dated the trip's
+ * day and planned on it. The earlier order, its bill and stock stay as they are.
+ */
+export async function resendReturnsOnTrip(ctx: ServiceCtx, input: unknown) {
+  assertCan(ctx.user.role, "operations.manage");
+  const data = tripOrdersSchema.parse(input);
+  return ctx.db.$transaction(
+    async (tx) => {
+      const trip = await plannedTrip(tx, data.tripId);
+      const today = businessToday();
+      const created: { from: number; order: number }[] = [];
+      for (const id of data.orderIds) {
+        const from = found(
+          await tx.salesOrder.findUnique({
+            where: { id },
+            include: { lines: { where: { returnedQuantity: { gt: 0 } }, orderBy: { id: "asc" } } },
+          }),
+          "order",
+        );
+        if (from.warehouseId !== trip.warehouseId)
+          throw new ServiceError(`Order #${from.number} is from another warehouse.`);
+        const { order } = await bookOrder(tx, ctx, {
+          customerId: from.customerId,
+          newCustomerName: null,
+          newCustomerPhone: null,
+          newCustomerAreaId: null,
+          warehouseId: from.warehouseId,
+          orderDate: today.getTime() <= trip.tripDate.getTime() ? today : trip.tripDate,
+          deliveryDate: trip.tripDate,
+          source: "OFFICE",
+          note: `Returned goods of order #${from.number}, sent again`,
+          allowOverCredit: false,
+          specialDiscount: null,
+          resentFromId: from.id,
+          lines: from.lines.map((l) => ({
+            productId: l.productId,
+            quantity: l.returnedQuantity,
+            discount: l.customerDiscount ? l.discountValue.toFixed(2) : null,
+          })),
+        });
+        await planOrders(tx, trip.id, [order.id], trip.tripDate);
+        created.push({ from: from.number, order: order.number });
+      }
+      await writeAudit(tx, ctx.user, {
+        action: "UPDATE",
+        entityType: "DeliveryTrip",
+        entityId: trip.id,
+        newValue: { resentReturns: created },
+      });
+      return created;
+    },
+    { timeout: 60_000 },
+  );
 }

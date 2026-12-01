@@ -58,6 +58,12 @@ export default async function OrderPage({ params, searchParams }: PageProps<"/or
               {counter && order.status === "DELIVERED" ? (
                 <LinkButton href={`/orders/${order.id}/edit`}>Correct sale</LinkButton>
               ) : null}
+              {/* Goods came back at day-end: book them again for the next trip. */}
+              {order.lines.some((l) => l.returnedQuantity > 0) ? (
+                <LinkButton href={`/orders/new?again=${order.id}`} variant="outline">
+                  Book returned goods again
+                </LinkButton>
+              ) : null}
             </>
           }
         />

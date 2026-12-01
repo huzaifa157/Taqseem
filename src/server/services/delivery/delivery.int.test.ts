@@ -24,7 +24,7 @@ import { damageReport } from "../reports/damage";
 import { createGoodsReceipt } from "../purchasing/goods-receipts";
 import { getBillView } from "../sales/bills";
 import { businessToday, toDateInput } from "@/lib/dates";
-import { createSalesOrder, updateSalesOrder } from "../sales/orders";
+import { createSalesOrder, returnedGoods, updateSalesOrder } from "../sales/orders";
 import { customerPending, stockPositions } from "../sales/positions";
 import {
   getDayEndEntry,
@@ -44,6 +44,8 @@ import {
   getDriverSheet,
   getTrip,
   removeOrderFromTrip,
+  resendReturnsOnTrip,
+  returnsToResend,
   setTripDriver,
   undoDispatch,
 } from "./trips";
@@ -209,9 +211,28 @@ describe("planning a trip", () => {
     );
   });
 
-  it("refuses orders of another day or another warehouse, and retries return the same trip", async () => {
-    const later = await book(t.ali.id, [[t.chips.id, "1"]], { deliveryDate: "2026-10-26" });
-    await expect(trip([later.id])).rejects.toThrow(/another delivery date/);
+  it("takes orders booked for other days (moved to the trip's day), refuses another warehouse, and retries return the same trip", async () => {
+    // One booked for the day before that did not go out, one for the next day.
+    const missed = await book(t.ali.id, [[t.chips.id, "1"]], {
+      orderDate: "2026-10-23",
+      deliveryDate: "2026-10-24",
+    });
+    const later = await book(t.bilal.id, [[t.chips.id, "1"]], { deliveryDate: "2026-10-26" });
+    const offered = await bookedOrdersFor(t.staff, new Date(`${DAY}T00:00:00Z`));
+    expect(offered.map((o) => [o.number, o.otherDate])).toEqual([
+      [missed.number, "2026-10-24"],
+      [later.number, "2026-10-26"],
+    ]);
+    const tr = await trip([missed.id]);
+    await addOrdersToTrip(t.staff, { tripId: tr.id, orderIds: [later.id] });
+    const moved = await t.ctx.db.salesOrder.findMany({
+      where: { id: { in: [missed.id, later.id] } },
+    });
+    expect(moved.map((o) => [o.status, o.deliveryDate.toISOString().slice(0, 10)])).toEqual([
+      ["PLANNED", DAY],
+      ["PLANNED", DAY],
+    ]);
+    await cancelTrip(t.staff, { id: tr.id });
     const faisal = await createCustomer(t.ctx, { name: "Faisal", type: "RETAILER" });
     const far = await book(faisal.id, [[t.far.id, "1"]], { warehouseId: t.other.id });
     await expect(trip([far.id])).rejects.toThrow(/another warehouse/);
@@ -403,6 +424,69 @@ describe("day-end entry", () => {
     await dispatchTrip(t.staff, { id: tr.id });
     return { a, b, tr };
   }
+
+  it("offers what came back to book again for the next trip", async () => {
+    const { a, b } = await dispatched();
+    expect(await returnedGoods(t.staff, a.id)).toBeNull();
+    // Ali sends back 2 dz chips and all the nimko (2 dz).
+    await saveDayEnd(t.staff, {
+      requestId: randomUUID(),
+      orderId: a.id,
+      lines: [
+        { productId: t.chips.id, returned: "2", damaged: "" },
+        { productId: t.nimko.id, returned: "2", damaged: "" },
+      ],
+      cash: "",
+    });
+    const again = await returnedGoods(t.staff, a.id);
+    expect(again?.customerId).toBe(t.ali.id);
+    expect(again?.lines.map((l) => [l.productId, l.quantity])).toEqual([
+      [t.chips.id, 24],
+      [t.nimko.id, 24],
+    ]);
+    expect(await returnedGoods(t.staff, b.id)).toBeNull();
+  });
+
+  it("sends returned goods again straight on the next trip, once", async () => {
+    const { a, tr } = await dispatched();
+    await saveDayEnd(t.staff, {
+      requestId: randomUUID(),
+      orderId: a.id,
+      lines: [
+        { productId: t.chips.id, returned: "2", damaged: "" },
+        { productId: t.nimko.id, returned: "", damaged: "" },
+      ],
+      cash: "",
+    });
+    const day = new Date(`${DAY}T00:00:00Z`);
+    const offered = await returnsToResend(t.staff, t.wh.id, day);
+    expect(offered.map((o) => [o.number, o.quantity])).toEqual([[a.number, 24]]);
+
+    const next = await trip([], {}).catch(() => null);
+    expect(next).toBeNull(); // a trip needs at least one order: plan it with another
+    const other = await book(t.bilal.id, [[t.nimko.id, "1"]]);
+    const tr2 = await trip([other.id]);
+    const created = await resendReturnsOnTrip(t.staff, { tripId: tr2.id, orderIds: [a.id] });
+    expect(created.map((c) => c.from)).toEqual([a.number]);
+    const resent = await t.ctx.db.salesOrder.findFirstOrThrow({
+      where: { resentFromId: a.id },
+      include: { lines: true },
+    });
+    expect([resent.status, resent.tripId, resent.customerId]).toEqual([
+      "PLANNED",
+      tr2.id,
+      t.ali.id,
+    ]);
+    expect(resent.lines.map((l) => [l.productId, l.quantity])).toEqual([[t.chips.id, 24]]);
+    // The earlier order is untouched, and its returns are not offered again.
+    expect((await t.ctx.db.salesOrder.findUniqueOrThrow({ where: { id: a.id } })).tripId).toBe(
+      tr.id,
+    );
+    expect(await returnsToResend(t.staff, t.wh.id, day)).toEqual([]);
+    await expect(
+      resendReturnsOnTrip(t.staff, { tripId: tr2.id, orderIds: [a.id] }),
+    ).rejects.toThrow(/already sent again/);
+  });
 
   it("puts returns back, logs damage as a claim, revises the bill and takes the cash", async () => {
     const { a, tr } = await dispatched();

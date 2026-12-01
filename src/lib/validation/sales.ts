@@ -104,6 +104,8 @@ export const salesOrderSchema = z
     lines: orderLinesSchema,
     /** Rupees off the whole bill (blank: none). */
     specialDiscount: optionalMoneySchema("special discount"),
+    /** Returned goods of this earlier order, sent again ("Book returned goods again"). */
+    resentFromId: z.preprocess(blankToUndefined, idSchema.optional()),
   })
   .refine((o) => o.deliveryDate >= o.orderDate, {
     path: ["deliveryDate"],
@@ -150,7 +152,8 @@ export const counterSaleSchema = z
       ctx.addIssue({
         code: "custom",
         path: ["damaged"],
-        message: "Damage can come off a bill only when the bill has items. Choose Exchange instead.",
+        message:
+          "Damage can come off a bill only when the bill has items. Choose Exchange instead.",
       });
     if (s.exchanged.length > 0 && s.given.length === 0)
       ctx.addIssue({

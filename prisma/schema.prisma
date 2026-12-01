@@ -1245,6 +1245,8 @@ model SalesOrder {
   status              SalesOrderStatus @default(BOOKED)
   source              OrderSource      @default(OFFICE)
   fulfilment          OrderFulfilment  @default(DELIVERY)
+  /// Goods returned on this earlier order, sent again on this one (each return is re-sent once).
+  resentFromId        String?
   /// The order would take the customer past their credit limit and was entered by someone who
   /// cannot allow that; it waits for the owner (dispatch refuses it until approved).
   needsCreditApproval Boolean          @default(false)
@@ -1283,6 +1285,7 @@ model SalesOrder {
   @@unique([tenantId, reconcileRequestId])
   @@index([tenantId, status, deliveryDate])
   @@index([tenantId, tripId])
+  @@index([tenantId, resentFromId])
   @@index([tenantId, customerId, orderDate])
   @@index([tenantId, deliveryDate])
   @@index([tenantId, fulfilment, orderDate])

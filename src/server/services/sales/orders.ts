@@ -249,6 +249,8 @@ export async function bookOrder(
     : await customerForNewOrder(tx, ctx, data, opts.fulfilment ?? "DELIVERY");
   if (!customer || !customer.isActive) throw new ServiceError("Choose an active customer.");
   const warehouseId = await orderWarehouse(tx, customer, data.warehouseId);
+  const resentFromId = "resentFromId" in data ? (data.resentFromId ?? null) : null;
+  if (resentFromId) await assertCanResend(tx, resentFromId, customer.id);
   const products = await loadProducts(
     tx,
     warehouseId,
@@ -282,6 +284,7 @@ export async function bookOrder(
       deliveryDate: data.deliveryDate,
       source: data.source,
       fulfilment: opts.fulfilment ?? "DELIVERY",
+      resentFromId,
       note: data.note,
       specialDiscount: money(total.specialDiscount),
       requestId: data.requestId,
@@ -984,4 +987,52 @@ export function getOrderSummary(ctx: ServiceCtx, id: string) {
     where: { id },
     select: { id: true, number: true, customer: { select: { name: true } } },
   });
+}
+
+/**
+ * The goods that came back from a delivered order (returned at day-end), to book them again as a
+ * new order (e.g. on the next trip). Null when nothing came back.
+ */
+export async function returnedGoods(ctx: ServiceCtx, orderId: string) {
+  assertCan(ctx.user.role, "operations.manage");
+  const order = await ctx.db.salesOrder.findUnique({
+    where: { id: orderId },
+    include: { lines: { where: { returnedQuantity: { gt: 0 } }, orderBy: { id: "asc" } } },
+  });
+  if (!order || order.lines.length === 0) return null;
+  return {
+    number: order.number,
+    customerId: order.customerId,
+    warehouseId: order.warehouseId,
+    lines: order.lines.map((l) => ({
+      productId: l.productId,
+      quantity: l.returnedQuantity,
+      // The customer's own discount on that order (blank: the product's discount applies).
+      discount: l.customerDiscount ? l.discountValue.toFixed(2) : "",
+    })),
+  };
+}
+
+/** Returned goods are sent again once, for the same customer. */
+async function assertCanResend(tx: TenantTx, orderId: string, customerId: string) {
+  const [from, already] = await Promise.all([
+    tx.salesOrder.findUnique({
+      where: { id: orderId },
+      select: { number: true, customerId: true, lines: { where: { returnedQuantity: { gt: 0 } } } },
+    }),
+    tx.salesOrder.findFirst({
+      where: { resentFromId: orderId, status: { not: "CANCELLED" } },
+      select: { number: true },
+    }),
+  ]);
+  if (!from || from.lines.length === 0)
+    throw new ServiceError("That order has no returned goods to send again.");
+  if (from.customerId !== customerId)
+    throw new ServiceError(
+      `The returned goods of order #${from.number} belong to another customer.`,
+    );
+  if (already)
+    throw new ServiceError(
+      `The returned goods of order #${from.number} were already sent again on order #${already.number}.`,
+    );
 }
