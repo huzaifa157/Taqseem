@@ -22,12 +22,14 @@ export function Letterhead({
           // eslint-disable-next-line @next/next/no-img-element -- a stored data: URL; next/image adds nothing here
           <img
             src={business.logoUrl}
-            alt=""
+            alt={business.showName ? "" : business.name}
             className="h-[3.2em] w-auto max-w-[10em] object-contain"
           />
         ) : null}
         <div>
-          <p className="text-[1.3em] leading-tight font-bold">{business.name}</p>
+          {business.showName ? (
+            <p className="text-[1.3em] leading-tight font-bold">{business.name}</p>
+          ) : null}
           {business.address ? <p>{business.address}</p> : null}
           {business.phone ? <p>{business.phone}</p> : null}
         </div>

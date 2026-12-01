@@ -7,6 +7,7 @@ import {
   optionalDateSchema,
   optionalText,
   requestIdSchema,
+  signedMoneySchema,
 } from "./master";
 import { PAYMENT_METHODS } from "./purchasing";
 
@@ -44,5 +45,13 @@ export const oldBillSchema = z.object({
   billDate: dateSchema("bill date"),
   billNo: optionalText(30),
   amount: moneySchema("amount").refine((v) => Number(v) > 0, "The amount must be more than zero"),
+  note: optionalText(200),
+});
+
+/** "Change balance" on the customer page: what they should owe now (minus: an advance). */
+export const balanceAdjustSchema = z.object({
+  requestId: requestIdSchema,
+  customerId: idSchema,
+  balance: signedMoneySchema("balance"),
   note: optionalText(200),
 });

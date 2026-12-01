@@ -31,6 +31,9 @@ export function ListToolbar({
   showSearch = true,
   dateRange,
   allOption = "All",
+  hidden = [],
+  clearHref,
+  compact = false,
 }: {
   basePath: string;
   params: Pick<ListParams, "q" | "status">;
@@ -43,7 +46,17 @@ export function ListToolbar({
   dateRange?: { from?: string; to?: string; label?: string };
   /** First option of each filter. */
   allOption?: string;
+  /** Params set elsewhere on the page (e.g. the date bar), kept when the filters apply. */
+  hidden?: [string, string][];
+  /** Where "Clear" goes (default: the list with nothing set). */
+  clearHref?: string;
+  /**
+   * One slim row: no labels above the boxes (each dropdown names itself, "Category: All"), no
+   * Apply button (it applies itself; Enter still works).
+   */
+  compact?: boolean;
 }) {
+  const label = compact ? "sr-only" : "text-muted-foreground text-xs font-medium";
   return (
     // next/form: a GET form that navigates without a full page load, so the list updates in place
     // while typing (AutoSubmit) and focus stays in the search box.
@@ -52,19 +65,28 @@ export function ListToolbar({
       replace
       scroll={false}
       role="search"
-      className="mb-4 flex flex-wrap items-end gap-2"
+      className={`flex flex-wrap items-end ${compact ? "mb-3 gap-1.5" : "mb-4 gap-2"}`}
     >
       <AutoSubmit />
+      {hidden.map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={value} />
+      ))}
       {showSearch ? (
-        <div className="min-w-48 flex-1 space-y-1">
+        <div className={`min-w-48 flex-1 ${compact ? "" : "space-y-1"}`}>
           <label
             htmlFor="q"
-            className="text-muted-foreground flex items-center gap-2 text-xs font-medium"
+            className={
+              compact
+                ? "sr-only"
+                : "text-muted-foreground flex items-center gap-2 text-xs font-medium"
+            }
           >
             Search
-            <span className="font-normal pointer-coarse:hidden" aria-hidden>
-              just type · <Kbd>↓</Kbd> to the list · <Kbd>Esc</Kbd> clears
-            </span>
+            {compact ? null : (
+              <span className="font-normal pointer-coarse:hidden" aria-hidden>
+                just type · <Kbd>↓</Kbd> to the list · <Kbd>Esc</Kbd> clears
+              </span>
+            )}
           </label>
           {/* Typing anywhere on the page lands here (components/layout/keyboard-shortcuts). */}
           <Input
@@ -75,27 +97,27 @@ export function ListToolbar({
             autoComplete="off"
             defaultValue={params.q ?? ""}
             placeholder={searchPlaceholder}
+            className={compact ? "h-8" : undefined}
           />
         </div>
       ) : null}
       {filters.map((filter) => (
-        <div key={filter.name} className="space-y-1">
-          <label
-            htmlFor={`filter-${filter.name}`}
-            className="text-muted-foreground text-xs font-medium"
-          >
+        <div key={filter.name} className={compact ? "" : "space-y-1"}>
+          <label htmlFor={`filter-${filter.name}`} className={label}>
             {filter.label}
           </label>
           <NativeSelect
             id={`filter-${filter.name}`}
             name={filter.name}
             defaultValue={filter.value ?? ""}
-            className="w-44"
+            className={compact ? "h-8 w-40 text-sm" : "w-44"}
           >
-            {filter.required ? null : <option value="">{allOption}</option>}
+            {filter.required ? null : (
+              <option value="">{compact ? `${filter.label}: ${allOption}` : allOption}</option>
+            )}
             {filter.options.map((o) => (
               <option key={o.value} value={o.value}>
-                {o.label}
+                {compact ? `${filter.label}: ${o.label}` : o.label}
               </option>
             ))}
           </NativeSelect>
@@ -146,10 +168,10 @@ export function ListToolbar({
           </NativeSelect>
         </div>
       ) : null}
-      <Button type="submit" variant="secondary">
+      <Button type="submit" variant="secondary" className={compact ? "sr-only" : undefined}>
         Apply
       </Button>
-      <ClearFilters href={basePath} />
+      <ClearFilters href={clearHref ?? basePath} size={compact ? "sm" : undefined} />
     </Form>
   );
 }

@@ -19,7 +19,7 @@ import { createGoodsReceipt } from "../purchasing/goods-receipts";
 import { dailyReport } from "../reports/daily";
 import { productsSold, soldRange } from "../reports/products-sold";
 import { getBillView } from "./bills";
-import { createCounterSale, editCounterSale } from "./counter";
+import { cancelCounterSale, createCounterSale, editCounterSale } from "./counter";
 import { listSalesOrders } from "./orders";
 import { customerPending, openOrdersTotal } from "./positions";
 
@@ -361,6 +361,56 @@ describe("counter sale", () => {
     ]);
     // Nothing owed: the damage paid for the new dozen.
     expect((await customerPending(t.ctx.db, order.customerId)).total.toFixed(2)).toBe("0.00");
+  });
+
+  describe("cancelling a sale made by mistake", () => {
+    it("puts back the stock, the account, the payment and the damage, on the sale day", async () => {
+      // 5 dz = 1120; 6 packets damage (112) deducted; 1008 paid in cash.
+      const r = await createCounterSale(
+        t.ctx,
+        sale("5", {
+          damaged: [{ productId: t.chips.id, quantity: "6pk" }],
+          paidAmount: "1008",
+          method: "CASH",
+        }),
+      );
+      await cancelCounterSale(t.ctx, { id: r.id });
+
+      const order = await t.ctx.db.salesOrder.findUniqueOrThrow({
+        where: { id: r.id },
+        include: { bill: true, payments: true },
+      });
+      expect([order.status, order.bill!.status]).toEqual(["CANCELLED", "REVERSED"]);
+      expect(order.payments.map((p) => p.status)).toEqual(["REVERSED"]);
+      expect(
+        (await t.ctx.db.damageReturn.findMany({ where: { salesOrderId: r.id } })).map(
+          (d) => d.status,
+        ),
+      ).toEqual(["REVERSED"]);
+      // Only the opening balance is owed again, and all 30 dz are back on the shelf.
+      expect((await customerPending(t.ctx.db, t.customer.id)).total.toFixed(2)).toBe("4000.00");
+      expect(await onHand()).toBe(30 * 12);
+      // The mirror entries are on the sale day.
+      const reversals = await t.ctx.db.ledgerEntry.findMany({
+        where: { customerId: t.customer.id, reversalOfId: { not: null } },
+      });
+      expect(reversals.length).toBeGreaterThanOrEqual(3);
+      expect(new Set(reversals.map((e) => e.entryDate.toISOString().slice(0, 10)))).toEqual(
+        new Set([DAY]),
+      );
+      // Out of the day's sales.
+      const view = await listSalesOrders(t.ctx, { page: 1, status: "CANCELLED" });
+      expect(view.rows.map((o) => o.id)).toContain(r.id);
+    });
+
+    it("is for the owner and happens once", async () => {
+      const r = await createCounterSale(t.ctx, sale("1"));
+      await expect(cancelCounterSale(t.as("ACCOUNTANT"), { id: r.id })).rejects.toThrow(
+        ForbiddenError,
+      );
+      await cancelCounterSale(t.ctx, { id: r.id });
+      await expect(cancelCounterSale(t.ctx, { id: r.id })).rejects.toThrow(/already cancelled/);
+    });
   });
 
   it("is not allowed without operations access", async () => {

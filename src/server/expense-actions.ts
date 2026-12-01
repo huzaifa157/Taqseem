@@ -39,10 +39,12 @@ export async function saveExpenseAction(
   }, formData);
   if (result.status !== "success") return result;
   revalidatePath("/expenses");
+  // The list opens on the saved expense's day (today unless dated otherwise).
+  const day = String(formData.get("expenseDate") ?? "");
   redirect(
     formData.get("intent") === "next"
       ? "/expenses/new?notice=expense-saved"
-      : "/expenses?notice=expense-saved",
+      : `/expenses?notice=expense-saved${/^\d{4}-\d{2}-\d{2}$/.test(day) ? `&date=${day}` : ""}`,
   );
 }
 

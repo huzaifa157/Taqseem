@@ -19,6 +19,7 @@ import {
   dispatchTrip,
   removeOrderFromTrip,
   setTripDriver,
+  undoDispatch,
 } from "./services/delivery/trips";
 import { changeTripDate } from "./services/delivery/trip-date";
 
@@ -118,6 +119,19 @@ export async function dispatchTripAction(id: string): Promise<ActionState> {
   revalidatePath("/delivery");
   revalidatePath("/orders");
   redirect(`/delivery/${id}?notice=dispatched`);
+}
+
+/** Takes a dispatched trip back to Planned so it can be changed and dispatched again. */
+export async function undoDispatchAction(id: string): Promise<ActionState> {
+  const result = await runAction<undefined>(async () => {
+    const ctx = await requireTenantContext("payments.manage");
+    await undoDispatch(ctx, { id });
+  });
+  if (result.status !== "success") return result;
+  revalidatePath("/delivery");
+  revalidatePath("/orders");
+  revalidatePath("/inventory");
+  redirect(`/delivery/${id}?notice=dispatch-undone`);
 }
 
 /** Returns of earlier goods from a day-end form: parallel fields `<prefix>extra.<field>`. */

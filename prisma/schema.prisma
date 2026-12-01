@@ -284,6 +284,8 @@ model Tenant {
   twoCopiesPerA5        Boolean   @default(false)
   /// Short bill layout for small paper (A6, receipt rolls): fewer lines, no company column.
   compactBills          Boolean   @default(false)
+  /// With a logo: also print the business name beside it (off: the logo stands for the name).
+  printBusinessName     Boolean   @default(false)
   /// Printed at the foot of every bill page, e.g. the returns policy. Blank: nothing.
   billNote              String?   @db.VarChar(200)
   timezone              String    @default("Asia/Karachi")

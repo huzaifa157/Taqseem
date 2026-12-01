@@ -16,6 +16,8 @@ export type PrintProfile = {
     address: string | null;
     phone: string | null;
     logoUrl: string | null;
+    /** Print the name: always without a logo; with one only when the owner ticked it. */
+    showName: boolean;
     /** At the foot of every bill page; null prints nothing. */
     billNote: string | null;
   };
@@ -31,6 +33,7 @@ export async function getPrintProfile(ctx: ServiceCtx): Promise<PrintProfile> {
       address: t.address,
       phone: t.phone,
       logoUrl: t.logoUrl,
+      showName: !t.logoUrl || t.printBusinessName,
       billNote: t.billNote,
     },
     print: {
@@ -58,6 +61,7 @@ const settingsFields = {
   twoBillsPerA4: true,
   twoCopiesPerA5: true,
   compactBills: true,
+  printBusinessName: true,
   billNote: true,
 } as const;
 

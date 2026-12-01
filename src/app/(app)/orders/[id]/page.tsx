@@ -16,7 +16,11 @@ import { isOpenOrder } from "@/lib/sales";
 import { formatDozens } from "@/lib/units";
 import { can } from "@/server/auth/permissions";
 import { requireTenantContext } from "@/server/auth/session";
-import { approveCreditAction, cancelSalesOrderAction } from "@/server/sales-actions";
+import {
+  approveCreditAction,
+  cancelCounterSaleAction,
+  cancelSalesOrderAction,
+} from "@/server/sales-actions";
 import { getSalesOrder } from "@/server/services/sales/orders";
 
 export const metadata: Metadata = { title: "Order" };
@@ -256,6 +260,17 @@ export default async function OrderPage({ params, searchParams }: PageProps<"/or
             action={cancelSalesOrderAction.bind(null, order.id)}
             label="Cancel order"
             confirm={`Cancel order #${order.number}? Its stock is released.`}
+          />
+        </div>
+      ) : null}
+
+      {/* A counter sale made by mistake: undone by reversal (owner only). */}
+      {counter && order.status === "DELIVERED" && can(ctx.user.role, "documents.reverse") ? (
+        <div className="print:hidden">
+          <ConfirmAction
+            action={cancelCounterSaleAction.bind(null, order.id)}
+            label="Cancel this sale"
+            confirm={`Cancel counter sale #${order.number}? The stock goes back, bill #${order.bill?.number ?? ""} comes off the customer's account and what was paid is reversed, on the sale day. It stays in the list, marked cancelled.`}
           />
         </div>
       ) : null}

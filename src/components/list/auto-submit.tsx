@@ -45,9 +45,9 @@ export function AutoSubmit({ delayMs = 350 }: { delayMs?: number }) {
  * Clears the filter form and applies it. The boxes are uncontrolled, so following a plain link
  * would leave the old text in them; the link stays for when JavaScript is off.
  */
-export function ClearFilters({ href }: { href: string }) {
+export function ClearFilters({ href, size }: { href: string; size?: "sm" }) {
   return (
-    <Button asChild variant="ghost">
+    <Button asChild variant="ghost" size={size}>
       <Link
         href={href}
         onClick={(e) => {

@@ -21,6 +21,7 @@ type Values = {
   twoBillsPerA4: boolean;
   twoCopiesPerA5: boolean;
   compactBills: boolean;
+  printBusinessName: boolean;
   billNote: string | null;
 };
 
@@ -38,6 +39,7 @@ export function BusinessSettingsForm({
   const twoPerA4 = submittedValue(state, "twoBillsPerA4");
   const twoCopies = submittedValue(state, "twoCopiesPerA5");
   const compact = submittedValue(state, "compactBills");
+  const printName = submittedValue(state, "printBusinessName");
   return (
     <form action={formAction} className="space-y-6" noValidate>
       <fieldset className="grid gap-4 sm:grid-cols-2">
@@ -75,6 +77,23 @@ export function BusinessSettingsForm({
           placeholder="e.g. Returns and claims within one week, against this bill."
           className="sm:col-span-2"
         />
+        <label className="flex items-start gap-2 text-sm sm:col-span-2">
+          <input
+            type="checkbox"
+            name="printBusinessName"
+            defaultChecked={
+              state.status === "error" ? printName === "on" : values.printBusinessName
+            }
+            className="mt-0.5 size-4"
+          />
+          <span>
+            <span className="font-medium">Print the business name next to the logo</span>
+            <span className="text-muted-foreground block">
+              Off: bills and reports show only the logo (with the address and phone). The name is
+              always printed when there is no logo.
+            </span>
+          </span>
+        </label>
       </fieldset>
       <fieldset className="grid gap-4 sm:grid-cols-4">
         <legend className="mb-2 font-medium">Bill printing</legend>

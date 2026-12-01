@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { FileSpreadsheet } from "lucide-react";
 import Link from "next/link";
 
 import { ReasonAction } from "@/components/form/reason-action";
+import { DATE_VIEW_KEYS, DateBar } from "@/components/list/date-bar";
 import { PrintButton } from "@/components/layout/print-button";
 import { RequirePermission } from "@/components/layout/no-access";
 import { PageHeader } from "@/components/layout/page-header";
@@ -12,14 +14,14 @@ import { Notice } from "@/components/master/notice";
 import { LinkButton } from "@/components/master/page-helpers";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { formatDate } from "@/lib/dates";
+import { resolveDateView } from "@/lib/date-view";
+import { businessToday, formatDate, toDateInput } from "@/lib/dates";
 import { PAYMENT_METHOD_LABEL } from "@/lib/expenses";
 import { formatMoney } from "@/lib/format";
 import { filterParam, listParamsSchema } from "@/lib/list-params";
 import { requireTenantContext } from "@/server/auth/session";
 import { reverseExpenseAction } from "@/server/expense-actions";
 import { expenseFormOptions, listExpenses } from "@/server/services/expenses";
-import { parseDateRange } from "@/server/services/purchasing/filters";
 
 export const metadata: Metadata = { title: "Expenses" };
 
@@ -28,7 +30,6 @@ export default function ExpensesPage({ searchParams }: PageProps<"/expenses">) {
     <RequirePermission permission="expenses.manage">
       <PageHeader
         title="Expenses"
-        description="Money spent: rent, salary, petrol and the rest, by category, bike and trip."
         actions={
           <div className="flex flex-wrap gap-2 print:hidden">
             <LinkButton href="/expenses/repeating" variant="outline">
@@ -46,16 +47,7 @@ export default function ExpensesPage({ searchParams }: PageProps<"/expenses">) {
   );
 }
 
-const FILTER_KEYS = [
-  "q",
-  "categoryId",
-  "method",
-  "warehouseId",
-  "bikeId",
-  "expenseStatus",
-  "from",
-  "to",
-];
+const FILTER_KEYS = ["q", "categoryId", "method", "warehouseId", "bikeId", "expenseStatus"];
 
 async function Expenses({
   searchParams,
@@ -65,6 +57,8 @@ async function Expenses({
   const sp = await searchParams;
   const { q, page } = listParamsSchema.parse(sp);
   const ctx = await requireTenantContext("expenses.manage");
+  // Today's expenses first; the date bar moves to another day, week, month or range.
+  const dates = resolveDateView(sp, businessToday());
   const filters = {
     q,
     categoryId: filterParam(sp, "categoryId"),
@@ -72,29 +66,78 @@ async function Expenses({
     warehouseId: filterParam(sp, "warehouseId"),
     bikeId: filterParam(sp, "bikeId"),
     status: filterParam(sp, "expenseStatus"),
-    ...parseDateRange(sp),
+    from: dates.from,
+    to: dates.to,
   };
   const [list, options] = await Promise.all([
     listExpenses(ctx, { ...filters, page }),
     expenseFormOptions(ctx),
   ]);
-  const exportQuery = new URLSearchParams(
-    FILTER_KEYS.flatMap((k) => {
+  const exportQuery = new URLSearchParams([
+    ...FILTER_KEYS.flatMap((k) => {
       const v = filterParam(sp, k);
       return v ? [[k, v]] : [];
     }),
-  ).toString();
+    ...(dates.from ? [["from", toDateInput(dates.from)]] : []),
+    ...(dates.to ? [["to", toDateInput(dates.to)]] : []),
+  ]).toString();
+  // The date bar's params, kept when the search or a filter changes (and by "Clear").
+  const dateParams = Object.entries(sp).flatMap(([k, v]) => {
+    const value = Array.isArray(v) ? v[0] : v;
+    return value && DATE_VIEW_KEYS.includes(k) ? [[k, value] as [string, string]] : [];
+  });
+  const periodWord =
+    dates.view === "day"
+      ? "on this day"
+      : dates.view === "week"
+        ? "in this week"
+        : dates.view === "month"
+          ? "in this month"
+          : dates.view === "range"
+            ? "in these dates"
+            : "yet";
+  const filtered = Boolean(
+    q ||
+    filters.categoryId ||
+    filters.method ||
+    filters.warehouseId ||
+    filters.bikeId ||
+    filters.status,
+  );
 
   return (
     <>
       <Notice notice={sp.notice} />
+      {/* One bar: which dates, then what was spent and the exports. */}
+      <DateBar basePath="/expenses" searchParams={sp} current={dates}>
+        <h2 id="totals-heading" className="flex items-baseline gap-2 px-1">
+          <span className="text-muted-foreground text-sm">Spent</span>
+          <span className="text-xl font-bold tracking-tight tabular-nums">
+            {formatMoney(list.totalAmount)}
+          </span>
+          <span className="text-muted-foreground text-sm">
+            {list.total} expense{list.total === 1 ? "" : "s"}
+          </span>
+        </h2>
+        <div className="flex gap-1.5 print:hidden">
+          <Button asChild variant="outline" size="sm" title="Download these expenses as Excel">
+            <a href={`/expenses/export?${exportQuery}`}>
+              <FileSpreadsheet aria-hidden />
+              Excel
+            </a>
+          </Button>
+          <PrintButton label="Print" size="sm" />
+        </div>
+      </DateBar>
       <div className="print:hidden">
         <ListToolbar
           basePath="/expenses"
+          hidden={dateParams}
+          clearHref={`/expenses?${new URLSearchParams(dateParams).toString()}`}
           params={{ q, status: "all" }}
           showStatus={false}
-          searchPlaceholder="Note, paid to, category, bike, staff or no."
-          dateRange={{ from: filterParam(sp, "from"), to: filterParam(sp, "to") }}
+          compact
+          searchPlaceholder="Search expenses"
           filters={[
             {
               name: "categoryId",
@@ -136,35 +179,15 @@ async function Expenses({
         />
       </div>
 
-      <section aria-labelledby="totals-heading" className="mb-4 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="totals-heading" className="font-medium">
-            Total <span className="tabular-nums">{formatMoney(list.totalAmount)}</span>
-            <span className="text-muted-foreground text-sm font-normal">
-              {" "}
-              · {list.total} expense{list.total === 1 ? "" : "s"}
-              {filters.from || filters.to
-                ? ` · ${filters.from ? formatDate(filters.from) : "…"} – ${filters.to ? formatDate(filters.to) : "…"}`
-                : ""}
-            </span>
-          </h2>
-          <div className="flex gap-2 print:hidden">
-            <Button asChild variant="outline" size="sm">
-              <a href={`/expenses/export?${exportQuery}`}>Download Excel</a>
-            </Button>
-            <PrintButton />
-          </div>
-        </div>
-        {list.byCategory.length > 0 ? (
-          <ul className="flex flex-wrap gap-2 text-sm">
-            {list.byCategory.map((c) => (
-              <li key={c.categoryId} className="rounded-md border px-2 py-1">
-                {c.name} <strong className="tabular-nums">{formatMoney(c.amount)}</strong>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </section>
+      {list.byCategory.length > 0 ? (
+        <ul aria-label="Spent by category" className="mb-3 flex flex-wrap gap-1.5 text-xs">
+          {list.byCategory.map((c) => (
+            <li key={c.categoryId} className="bg-muted rounded px-2 py-0.5">
+              {c.name} <strong className="tabular-nums">{formatMoney(c.amount)}</strong>
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       <DataTable>
         <thead>
@@ -184,7 +207,8 @@ async function Expenses({
         <tbody>
           {list.rows.length === 0 ? (
             <EmptyRow colSpan={8}>
-              No expenses match these filters.{" "}
+              No expenses {periodWord}
+              {filtered ? " with this search and these filters" : ""}.{" "}
               <Link href="/expenses/new" className="underline">
                 Add one
               </Link>

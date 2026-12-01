@@ -8,14 +8,16 @@ import { DataTable, Td, Th } from "@/components/list/data-table";
 import { LinkButton, orNotFound } from "@/components/master/page-helpers";
 import { RecordForm } from "@/components/master/record-form";
 import { RecordStatusActions } from "@/components/master/record-status-actions";
+import { ChangeBalanceForm } from "@/components/payments/change-balance";
 import { can } from "@/server/auth/permissions";
 import { requireTenantContext } from "@/server/auth/session";
 import { formatDate } from "@/lib/dates";
 import { formatMoney } from "@/lib/format";
 import { saveRecordAction } from "@/server/master-actions";
-import { clearCustomerFlagAction } from "@/server/payment-actions";
+import { changeCustomerBalanceAction, clearCustomerFlagAction } from "@/server/payment-actions";
 import { areaOptions } from "@/server/services/master/areas";
 import { getCustomer } from "@/server/services/master/customers";
+import { getCustomerBalance } from "@/server/services/payments/balance-adjust";
 import { listCustomerDiscounts } from "@/server/services/sales/customer-discounts";
 
 import { customerFields } from "../customer-fields";
@@ -44,10 +46,12 @@ async function Notices({
 async function Editor({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const ctx = await requireTenantContext("masterData.manage");
-  const [customer, areas, discounts] = await Promise.all([
+  const canMoney = can(ctx.user.role, "payments.manage");
+  const [customer, areas, discounts, balance] = await Promise.all([
     orNotFound(getCustomer(ctx, id)),
     areaOptions(ctx),
     listCustomerDiscounts(ctx, id),
+    canMoney ? getCustomerBalance(ctx, id) : null,
   ]);
   // Keep the current area selectable even if it was deactivated.
   const areaList =
@@ -93,6 +97,17 @@ async function Editor({ params }: { params: Promise<{ id: string }> }) {
             />
           ) : null}
         </div>
+      ) : null}
+      {balance !== null ? (
+        <section aria-labelledby="balance-heading" className="space-y-2">
+          <h2 id="balance-heading" className="font-medium">
+            Balance
+          </h2>
+          <ChangeBalanceForm
+            action={changeCustomerBalanceAction.bind(null, id)}
+            balance={balance.toFixed(2)}
+          />
+        </section>
       ) : null}
       <RecordForm
         action={saveRecordAction.bind(null, "Customer", id)}

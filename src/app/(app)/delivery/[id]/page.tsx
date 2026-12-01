@@ -23,6 +23,7 @@ import {
   dispatchTripAction,
   removeOrderFromTripAction,
   setTripDriverAction,
+  undoDispatchAction,
 } from "@/server/delivery-actions";
 import { bookedOrdersFor, getTrip, tripFormOptions } from "@/server/services/delivery/trips";
 
@@ -148,6 +149,17 @@ export default async function TripPage({ params, searchParams }: PageProps<"/del
             confirm={`Cancel trip #${trip.number}? Its orders go back to booked.`}
           />
         </div>
+      ) : null}
+
+      {/* Dispatched by mistake, or the wrong orders loaded: back to Planned to change it. */}
+      {trip.status === "DISPATCHED" &&
+      !trip.orders.some((o) => o.status !== "DISPATCHED") &&
+      can(ctx.user.role, "payments.manage") ? (
+        <ConfirmAction
+          action={undoDispatchAction.bind(null, id)}
+          label="Undo dispatch (to edit the trip)"
+          confirm={`Undo the dispatch of trip #${trip.number}? The stock goes back and the bills come off the customer ledgers, on the trip day. Then you can add or remove orders, edit them, and dispatch again.`}
+        />
       ) : null}
 
       {trip.status !== "CANCELLED" && can(ctx.user.role, "documents.reverse") ? (

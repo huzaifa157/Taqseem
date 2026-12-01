@@ -37,10 +37,12 @@ const money = (v: string) => {
 };
 
 /**
- * A purchase in one step: the company, the products that came in (type a code or name → Enter →
+ * A purchase in one step: the products that came in (type a code or name → Enter →
  * dozens → Enter → rate → Enter, back to the search for the next one) and what was paid now
  * (blank or 0: all on the company's account; "Full" fills in the total). Saving adds the stock,
- * creates the company bill and records the payment. Ctrl+Enter saves.
+ * creates the company bill and records the payment. Ctrl+Enter saves. The company need not be
+ * chosen: the first product picked sets it (one purchase is one company's bill, so after that
+ * only that company's products are offered).
  */
 export function PurchaseEntry({
   action,
@@ -69,6 +71,10 @@ export function PurchaseEntry({
   const focusAfter = useRef<string | null>(null);
 
   const companyProducts = products.filter((p) => p.companyId === companyId);
+  const companyName = new Map(companies.map((c) => [c.id, c.name]));
+  // Before the first line any product can be typed, and it picks the company; then only that
+  // company's products.
+  const searchable = lines.length > 0 && companyId ? companyProducts : products;
   const byId = new Map(products.map((p) => [p.id, p]));
   const packets = (l: Line) => parseQuantity(l.qty) ?? 0;
   const amount = (l: Line) => (packets(l) / PACKETS_PER_DOZEN) * money(l.rate);
@@ -86,6 +92,7 @@ export function PurchaseEntry({
 
   const add = (p: Product) => {
     focusAfter.current = p.id;
+    if (p.companyId !== companyId) setCompanyId(p.companyId);
     setLines((ls) =>
       ls.some((l) => l.productId === p.id)
         ? [...ls]
@@ -129,7 +136,6 @@ export function PurchaseEntry({
             id="companyId"
             name="companyId"
             value={companyId}
-            autoFocus={!companyId}
             onChange={(e) => {
               setCompanyId(e.target.value);
               setLines([]);
@@ -137,7 +143,7 @@ export function PurchaseEntry({
             }}
             aria-invalid={fieldError(state, "companyId") ? true : undefined}
           >
-            <option value="">Choose the company…</option>
+            <option value="">Set by the first product…</option>
             {companies.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -247,37 +253,47 @@ export function PurchaseEntry({
             <tr className="bg-brand/5 border-t">
               <td className="px-3 py-1.5 font-semibold">{lines.length + 1}</td>
               <td className="px-3 py-1.5" colSpan={showRate ? 4 : 2}>
-                {companyId ? (
-                  <Combobox
-                    label="Add product"
-                    hideLabel
-                    floating
-                    tabPicks
-                    inputRef={search}
-                    autoFocus={Boolean(companyId)}
-                    inputClassName="h-8 bg-background"
-                    items={companyProducts}
-                    getKey={(p) => p.id}
-                    rank={(p, q) => rankText(q, p.code, p.name)}
-                    render={(p) => (
-                      <span className="flex justify-between gap-3">
-                        <span>
-                          {p.name} <span className="font-mono text-xs">{p.code}</span>
-                        </span>
-                        {p.purchaseRate ? (
-                          <span className="text-muted-foreground tabular-nums">
-                            {formatMoney(p.purchaseRate)}
+                <Combobox
+                  label="Add product"
+                  hideLabel
+                  floating
+                  tabPicks
+                  inputRef={search}
+                  autoFocus
+                  inputClassName="h-8 bg-background"
+                  items={searchable}
+                  getKey={(p) => p.id}
+                  rank={(p, q) => rankText(q, p.code, p.name, companyName.get(p.companyId))}
+                  render={(p) => (
+                    <span className="flex justify-between gap-3">
+                      <span>
+                        {p.name} <span className="font-mono text-xs">{p.code}</span>
+                        {searchable === products ? (
+                          <span className="text-muted-foreground">
+                            {" "}
+                            · {companyName.get(p.companyId)}
                           </span>
                         ) : null}
                       </span>
-                    )}
-                    onSelect={add}
-                    placeholder="Item code or name, then Enter"
-                    emptyText="No product of this company matches"
-                  />
-                ) : (
-                  <span className="text-muted-foreground">Choose the company first.</span>
-                )}
+                      {p.purchaseRate ? (
+                        <span className="text-muted-foreground tabular-nums">
+                          {formatMoney(p.purchaseRate)}
+                        </span>
+                      ) : null}
+                    </span>
+                  )}
+                  onSelect={add}
+                  placeholder={
+                    lines.length
+                      ? `Next item of ${companyName.get(companyId) ?? "this company"}, then Enter`
+                      : "Item code or name, then Enter (the company is set by itself)"
+                  }
+                  emptyText={
+                    lines.length
+                      ? "No product of this company matches (one purchase is one company's bill)"
+                      : "No product matches"
+                  }
+                />
               </td>
               <td />
             </tr>

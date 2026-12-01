@@ -37,6 +37,10 @@ export const businessSettingsSchema = z
     compactBills: z
       .preprocess((v) => v === true || v === "on" || v === "true", z.boolean())
       .default(false),
+    /** With a logo: print the business name beside it too. */
+    printBusinessName: z
+      .preprocess((v) => v === true || v === "on" || v === "true", z.boolean())
+      .default(false),
     /** At the foot of every bill page, e.g. "Returns and claims within one week". */
     billNote: optionalText(200),
   })

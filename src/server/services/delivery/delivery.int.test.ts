@@ -45,6 +45,7 @@ import {
   getTrip,
   removeOrderFromTrip,
   setTripDriver,
+  undoDispatch,
 } from "./trips";
 
 const DAY = "2026-10-25";
@@ -302,6 +303,63 @@ describe("dispatch", () => {
     const over = await book(t.bilal.id, [[t.nimko.id, "2"]]);
     const tr2 = await trip([over.id]);
     await expect(dispatchTrip(t.staff, { id: tr2.id })).rejects.toThrow(/waits for the owner/);
+  });
+});
+
+describe("undoing a dispatch", () => {
+  it("puts the stock and the account back so the trip can change and leave again", async () => {
+    const a = await book(t.ali.id, [[t.chips.id, "10"]]);
+    const b = await book(t.bilal.id, [[t.nimko.id, "3"]]);
+    const tr = await trip([a.id, b.id]);
+    await dispatchTrip(t.staff, { id: tr.id });
+    await expect(undoDispatch(t.staff, { id: tr.id })).rejects.toThrow(ForbiddenError);
+
+    await undoDispatch(t.ctx, { id: tr.id });
+    const back = await t.ctx.db.deliveryTrip.findUniqueOrThrow({ where: { id: tr.id } });
+    expect(back.status).toBe("PLANNED");
+    expect(await onHand(t.chips.id)).toBe(600);
+    expect((await customerPending(t.ctx.db, t.ali.id)).total.toFixed(2)).toBe("4000.00");
+    const orders = await t.ctx.db.salesOrder.findMany({
+      where: { tripId: tr.id },
+      include: { bill: true },
+      orderBy: { number: "asc" },
+    });
+    expect(orders.map((o) => [o.status, o.bill!.postedAt])).toEqual([
+      ["PLANNED", null],
+      ["PLANNED", null],
+    ]);
+    // The mirror entries are on the trip day: that day shows no sale.
+    const day = await dailyReport(t.ctx, new Date(`${DAY}T00:00:00.000Z`));
+    expect(day.soldTotals.amount.toFixed(2)).toBe("0.00");
+
+    // Now it can change: take Bilal's order off, change Ali's, and dispatch again.
+    await removeOrderFromTrip(t.staff, { tripId: tr.id, orderId: b.id });
+    await updateSalesOrder(t.staff, a.id, {
+      customerId: t.ali.id,
+      orderDate: "2026-10-24",
+      deliveryDate: DAY,
+      lines: [{ productId: t.chips.id, quantity: "8" }],
+    });
+    await dispatchTrip(t.staff, { id: tr.id });
+    expect(await onHand(t.chips.id)).toBe(600 - 8 * 12);
+    const bill = await t.ctx.db.bill.findFirstOrThrow({ where: { salesOrderId: a.id } });
+    const net = await t.ctx.db.ledgerEntry.findMany({
+      where: { referenceType: "Bill", referenceId: bill.id },
+    });
+    expect(sum(net).toFixed(2)).toBe(bill.netAmount.toFixed(2));
+  });
+
+  it("waits until any day-end on the trip is undone", async () => {
+    const a = await book(t.ali.id, [[t.chips.id, "1"]]);
+    const tr = await trip([a.id]);
+    await dispatchTrip(t.staff, { id: tr.id });
+    await saveDayEnd(t.staff, {
+      requestId: randomUUID(),
+      orderId: a.id,
+      lines: [{ productId: t.chips.id, returned: "", damaged: "" }],
+      cash: "",
+    });
+    await expect(undoDispatch(t.ctx, { id: tr.id })).rejects.toThrow(/Undo that day-end first/);
   });
 });
 

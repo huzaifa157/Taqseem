@@ -15,9 +15,21 @@ export function AutoPrint() {
 }
 
 /** Prints the page (and "Save as PDF" in the browser's print dialog). */
-export function PrintButton({ label = "Print / PDF" }: { label?: string }) {
+export function PrintButton({
+  label = "Print / PDF",
+  size = "default",
+}: {
+  label?: string;
+  size?: "default" | "sm";
+}) {
   return (
-    <Button type="button" variant="outline" onClick={() => window.print()} className="print:hidden">
+    <Button
+      type="button"
+      variant="outline"
+      size={size}
+      onClick={() => window.print()}
+      className="print:hidden"
+    >
       <Printer aria-hidden />
       {label}
     </Button>

@@ -10,11 +10,15 @@ const NOTICES: Record<string, string> = {
   sold: "Counter sale saved. Stock is out and the bill is posted to the customer ledger.",
   corrected: "Counter sale corrected. The bill has a new revision; print it again.",
   cancelled: "Order cancelled. Its stock is free again.",
+  "sale-cancelled":
+    "Counter sale cancelled. The stock is back, the bill is off the customer's account and the payment is reversed.",
   approved: "Approved past the credit limit.",
   removed: "Removed from the trip. The order is booked again.",
   "trip-planned": "Trip planned. Print the loading sheet and bills, then dispatch.",
   "trip-cancelled": "Trip cancelled. Its orders are booked again.",
   dispatched: "Dispatched. Stock is out and the bills are posted to the customer ledgers.",
+  "dispatch-undone":
+    "Dispatch undone: the stock is back and the bills are off the customer ledgers. Change the orders or stops, then dispatch again.",
   "day-end-saved": "Day-end saved.",
   "day-end-undone":
     "Day-end undone: stock, bill, claims and payments are back as dispatched. Enter it again below.",

@@ -18,7 +18,7 @@ import type { TenantTx } from "../../db/tenant";
 import { ServiceError } from "../errors";
 import { PAGE_SIZE, paged, type ServiceCtx } from "../master/common";
 import { customerBalances } from "../master/opening-balances";
-import { found, nextDocumentNumber } from "../posting";
+import { found, nextDocumentNumber, reverseLedgerFor } from "../posting";
 import type { DateRange } from "../purchasing/filters";
 import { postOrderBill, shortageNotes, stockOut, stockShortages } from "../sales/post-bill";
 
@@ -273,6 +273,98 @@ export async function dispatchTrip(ctx: ServiceCtx, input: unknown) {
       return { orders: orders.length };
     },
     // Serializable: two trips dispatched at once must not both take the same stock.
+    { timeout: 60_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+}
+
+/**
+ * Takes a dispatched trip back to Planned so its orders and stops can be changed, then dispatched
+ * again (e.g. a wrong order was loaded). Only before any day-end is entered: undo those first.
+ * Nothing posted is edited (CLAUDE.md rule 2): each order's stock movements get mirror movements
+ * and its bill's ledger entry is reversed, dated on the trip day, so that day's figures read as if
+ * it had not been dispatched; the bills are unposted until the next dispatch.
+ */
+export async function undoDispatch(ctx: ServiceCtx, input: unknown) {
+  assertCan(ctx.user.role, "payments.manage");
+  const { id } = recordIdSchema.parse(input);
+  return ctx.db.$transaction(
+    async (tx) => {
+      const trip = found(await tx.deliveryTrip.findUnique({ where: { id } }), "trip");
+      if (trip.status === "PLANNED") throw new ServiceError("This trip has not been dispatched.");
+      const orders = await tx.salesOrder.findMany({
+        where: { tripId: id, status: { not: "CANCELLED" } },
+        orderBy: { number: "asc" },
+        include: { bill: true },
+      });
+      const reconciled = orders.filter((o) => o.reconciledAt || o.status !== "DISPATCHED");
+      if (trip.status !== "DISPATCHED" || reconciled.length > 0)
+        throw new ServiceError(
+          `Day-end is already entered for order ${reconciled.map((o) => `#${o.number}`).join(", ") || "this trip"}. Undo that day-end first, then undo the dispatch.`,
+        );
+      const paid = await tx.customerPayment.findFirst({
+        where: { salesOrderId: { in: orders.map((o) => o.id) }, status: "POSTED" },
+        select: { number: true },
+      });
+      if (paid)
+        throw new ServiceError(
+          `Payment #${paid.number} was taken against an order on this trip. Reverse it first.`,
+        );
+
+      const claimed = await tx.deliveryTrip.updateMany({
+        where: { id, status: "DISPATCHED" },
+        data: { status: "PLANNED", dispatchedAt: null },
+      });
+      if (claimed.count === 0) throw new ServiceError("This trip is no longer dispatched.");
+      const note = `Trip #${trip.number} dispatch undone`;
+
+      for (const order of orders) {
+        const moves = await tx.stockMovement.findMany({
+          where: {
+            referenceType: "SalesOrder",
+            referenceId: order.id,
+            type: "DISPATCH",
+            reversedBy: { none: {} },
+          },
+        });
+        for (const m of moves)
+          await tx.stockMovement.create({
+            data: {
+              tenantId: ctx.user.tenantId,
+              type: "REVERSAL",
+              productId: m.productId,
+              warehouseId: m.warehouseId,
+              batchId: m.batchId,
+              bucket: m.bucket,
+              quantity: -m.quantity,
+              occurredAt: m.occurredAt,
+              referenceType: "SalesOrder",
+              referenceId: order.id,
+              reversalOfId: m.id,
+              note,
+              createdById: ctx.user.id,
+            },
+          });
+        if (order.bill) {
+          await reverseLedgerFor(
+            tx,
+            ctx,
+            { type: "Bill", id: order.bill.id },
+            trip.tripDate,
+            `Bill #${order.bill.number}: ${note}`,
+          );
+          await tx.bill.update({ where: { id: order.bill.id }, data: { postedAt: null } });
+        }
+        await tx.salesOrder.update({ where: { id: order.id }, data: { status: "PLANNED" } });
+      }
+      await writeAudit(tx, ctx.user, {
+        action: "REVERSE",
+        entityType: "DeliveryTrip",
+        entityId: id,
+        oldValue: { status: "DISPATCHED" },
+        newValue: { status: "PLANNED", orders: orders.map((o) => o.number) },
+      });
+      return { orders: orders.length };
+    },
     { timeout: 60_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );
 }

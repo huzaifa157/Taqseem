@@ -4,6 +4,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { formatMoney } from "@/lib/format";
 import { checkCredit } from "@/lib/sales";
 import { type CounterSaleInput, counterSaleSchema } from "@/lib/validation/sales";
+import { recordIdSchema } from "@/lib/validation/master";
 
 import { writeAudit } from "../../audit";
 import { assertCan } from "../../auth/permissions";
@@ -527,4 +528,103 @@ export async function counterSaleDamage(ctx: ServiceCtx, orderId: string) {
       e.lines.map((l) => ({ productId: l.productId, quantity: l.quantity, rate: l.rate })),
     ),
   };
+}
+
+/**
+ * Cancels a counter sale made by mistake (owner only; no reason needed). Nothing posted is edited
+ * (CLAUDE.md rule 2): the payment taken at the counter and any damage deducted are reversed, the
+ * stock comes back to the warehouse and the bill leaves the ledger, all by mirror entries dated on
+ * the sale day, so that day's figures read as if the sale never happened. The bill is marked
+ * reversed and the sale cancelled; both stay in the lists. A cleared cheque cannot be undone.
+ */
+export async function cancelCounterSale(ctx: ServiceCtx, input: unknown) {
+  assertCan(ctx.user.role, "documents.reverse");
+  const { id } = recordIdSchema.parse(input);
+  const reason = "made by mistake";
+  return ctx.db.$transaction(
+    async (tx) => {
+      const order = found(
+        await tx.salesOrder.findUnique({
+          where: { id },
+          include: {
+            bill: true,
+            payments: { where: { status: "POSTED" }, include: { cheque: true } },
+          },
+        }),
+        "sale",
+      );
+      if (order.fulfilment !== "COUNTER" || !order.bill)
+        throw new ServiceError("Only a counter sale can be cancelled here.");
+      if (order.status === "CANCELLED") throw new ServiceError("This sale is already cancelled.");
+      if (order.status !== "DELIVERED")
+        throw new ServiceError("Only a saved counter sale can be cancelled here.");
+      const bill = order.bill;
+      const day = bill.billDate;
+      const note = `Counter sale #${order.number} cancelled: ${reason}`;
+
+      const cleared = order.payments.find((p) => p.cheque?.status === "CLEARED");
+      if (cleared)
+        throw new ServiceError(
+          `Payment #${cleared.number} is a cheque that has already cleared, so this sale cannot be cancelled. Record a refund instead.`,
+        );
+      for (const p of order.payments) await reversePayment(tx, ctx, p.id, note, "REVERSAL", day);
+
+      const damage = await tx.damageReturn.findMany({
+        where: { salesOrderId: id, status: "POSTED" },
+        select: { id: true },
+      });
+      for (const d of damage) await reverseDamageEntry(tx, ctx, d.id, note, day);
+
+      // The goods go back on the shelf.
+      const moves = await tx.stockMovement.findMany({
+        where: {
+          referenceType: "SalesOrder",
+          referenceId: id,
+          type: "DISPATCH",
+          reversedBy: { none: {} },
+        },
+      });
+      for (const m of moves)
+        await tx.stockMovement.create({
+          data: {
+            tenantId: ctx.user.tenantId,
+            type: "REVERSAL",
+            productId: m.productId,
+            warehouseId: m.warehouseId,
+            batchId: m.batchId,
+            bucket: m.bucket,
+            quantity: -m.quantity,
+            occurredAt: m.occurredAt,
+            referenceType: "SalesOrder",
+            referenceId: id,
+            reversalOfId: m.id,
+            note,
+            createdById: ctx.user.id,
+          },
+        });
+      await reverseLedgerFor(
+        tx,
+        ctx,
+        { type: "Bill", id: bill.id },
+        day,
+        `Bill #${bill.number}: ${note}`,
+      );
+
+      await tx.bill.update({ where: { id: bill.id }, data: { status: "REVERSED" } });
+      await tx.salesOrder.update({ where: { id }, data: { status: "CANCELLED" } });
+      await writeAudit(tx, ctx.user, {
+        action: "REVERSE",
+        entityType: "SalesOrder",
+        entityId: id,
+        oldValue: {
+          status: order.status,
+          bill: { number: bill.number, amount: bill.netAmount },
+          paid: order.payments.map((p) => ({ number: p.number, amount: p.amount })),
+        },
+        newValue: { status: "CANCELLED" },
+      });
+      return { id, number: order.number };
+    },
+    { timeout: 60_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
 }

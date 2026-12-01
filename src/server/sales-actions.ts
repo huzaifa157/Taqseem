@@ -15,7 +15,7 @@ import {
   type BulkRowResult,
   saveBulkOrderLayout,
 } from "./services/sales/bulk-orders";
-import { createCounterSale, editCounterSale } from "./services/sales/counter";
+import { cancelCounterSale, createCounterSale, editCounterSale } from "./services/sales/counter";
 import {
   approveCreditOverride,
   cancelSalesOrder,
@@ -191,6 +191,18 @@ export async function cancelSalesOrderAction(id: string): Promise<ActionState> {
   if (result.status !== "success") return result;
   revalidatePath("/orders");
   redirect(`/orders/${id}?notice=cancelled`);
+}
+
+/** Cancels a counter sale made by mistake (owner only), then shows it, marked cancelled. */
+export async function cancelCounterSaleAction(id: string): Promise<ActionState> {
+  const result = await runAction<undefined>(async () => {
+    const ctx = await requireTenantContext("documents.reverse");
+    await cancelCounterSale(ctx, { id });
+  });
+  if (result.status !== "success") return result;
+  revalidatePath("/orders");
+  revalidatePath("/inventory");
+  redirect(`/orders/${id}?notice=sale-cancelled`);
 }
 
 export async function approveCreditAction(id: string): Promise<ActionState> {

@@ -110,7 +110,7 @@ export function customerFields(
       label: "Opening balance (PKR)",
       inputMode: "decimal",
       defaultValue: d.openingBalance,
-      hint: "What the customer owed when you started using the app (minus for an advance). Changing it later posts the difference to the ledger.",
+      hint: "Only what the customer owed when you started using the app (minus for an advance). To correct what they owe later, use Change balance on the customer's page.",
       width: "sm",
     },
   ];

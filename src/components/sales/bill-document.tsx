@@ -178,23 +178,38 @@ export function BillDocument({
               <>
                 {/* Letterhead left; the bill's number, date and order right. */}
                 <header className="flex items-start justify-between gap-4 border-b-[1.5px] border-black pb-[0.35em]">
-                  {/* With a logo, the logo stands for the business name (owner's choice);
-                      the address and phone go under it. */}
-                  <div className="min-w-0">
-                    {business.logoUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element -- a stored data: URL; next/image adds nothing here
+                  {/* Logo only (the logo stands for the name), with the address and phone
+                      under it; or the name, beside the logo when the owner wants both. */}
+                  {business.logoUrl && !business.showName ? (
+                    <div className="min-w-0">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- a stored data: URL; next/image adds nothing here */}
                       <img
                         src={business.logoUrl}
                         alt={business.name}
                         className="h-[5em] w-auto max-w-[16em] object-contain object-left"
                       />
-                    ) : (
-                      <p className="text-[1.25em] leading-tight font-bold">{business.name}</p>
-                    )}
-                    <p className={`${MUTED} truncate`}>
-                      {[business.address, business.phone].filter(Boolean).join(" · ")}
-                    </p>
-                  </div>
+                      <p className={`${MUTED} truncate`}>
+                        {[business.address, business.phone].filter(Boolean).join(" · ")}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="flex min-w-0 items-center gap-[0.8em]">
+                      {business.logoUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element -- a stored data: URL; next/image adds nothing here
+                        <img
+                          src={business.logoUrl}
+                          alt=""
+                          className="h-[5em] w-auto max-w-[12em] shrink-0 object-contain"
+                        />
+                      ) : null}
+                      <div className="min-w-0">
+                        <p className="text-[1.4em] leading-tight font-bold">{business.name}</p>
+                        <p className={`${MUTED} truncate`}>
+                          {[business.address, business.phone].filter(Boolean).join(" · ")}
+                        </p>
+                      </div>
+                    </div>
+                  )}
                   <div className="shrink-0 text-right">
                     <p className="leading-tight">{billNo}</p>
                     <p className={MUTED}>
@@ -225,7 +240,7 @@ export function BillDocument({
               // Later pages: just enough to tell whose bill it is.
               <header className="flex items-start justify-between gap-4 border-b-[1.5px] border-black pb-[0.35em]">
                 <div className="min-w-0">
-                  <p className="font-bold">{business.name}</p>
+                  {business.showName ? <p className="font-bold">{business.name}</p> : null}
                   <p className={`${MUTED} truncate`}>
                     {[view.customer.name, view.customer.shopName, view.customer.areaName]
                       .filter(Boolean)
@@ -455,8 +470,8 @@ export function CompactBillDocument({
             />
           ) : null}
           <div className="min-w-0">
-            {/* The logo stands for the name. */}
-            {business.logoUrl ? null : <p className="truncate font-bold">{business.name}</p>}
+            {/* Without the name, the logo stands for it. */}
+            {business.showName ? <p className="truncate font-bold">{business.name}</p> : null}
             {business.phone ? <p className="text-[0.85em]">{business.phone}</p> : null}
           </div>
         </div>

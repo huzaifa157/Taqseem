@@ -20,6 +20,7 @@ import {
   reverseCustomerPayment,
 } from "./services/payments/customer-payments";
 import { createOldBill, removeOldBill } from "./services/payments/old-bills";
+import { adjustCustomerBalance } from "./services/payments/balance-adjust";
 import { customerSchema } from "@/lib/validation/master";
 import { createCustomerTx } from "./services/master/customers";
 import { customerPending } from "./services/sales/positions";
@@ -209,4 +210,33 @@ export async function removeOldBillAction(
   if (result.status !== "success") return result;
   revalidatePath("/customers");
   redirect(`/customers/${customerId}/old-bills?notice=old-bill-removed`);
+}
+
+/** "Change balance" on the customer page: sets what the customer owes now. */
+export async function changeCustomerBalanceAction(
+  customerId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction<undefined>(async () => {
+    const ctx = await requireTenantContext("payments.manage");
+    await adjustCustomerBalance(ctx, {
+      requestId: formData.get("requestId"),
+      customerId,
+      balance: formData.get("balance"),
+      note: formData.get("note"),
+    });
+    const now = (await customerPending(ctx.db, customerId)).total;
+    return {
+      message: now.lt(0)
+        ? `Balance saved: advance of Rs ${formatMoney(now.neg())}.`
+        : `Balance saved: owes Rs ${formatMoney(now)}.`,
+    };
+  }, formData);
+  if (result.status === "success") {
+    revalidatePath(`/customers/${customerId}`);
+    revalidatePath("/customers");
+    revalidatePath("/ledgers");
+  }
+  return result;
 }

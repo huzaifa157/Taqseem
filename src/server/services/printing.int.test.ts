@@ -135,6 +135,17 @@ describe("business and print settings", () => {
     expect((await getPrintProfile(t.ctx)).print.compact).toBe(false);
   });
 
+  it("prints the name without a logo; with one only when ticked", async () => {
+    const showName = async () => (await getPrintProfile(t.ctx)).business.showName;
+    expect(await showName()).toBe(true);
+    await setLogo(t.ctx, { bytes: PNG });
+    expect(await showName()).toBe(false);
+    await updateBusinessSettings(t.ctx, settings({ printBusinessName: "on" }));
+    expect(await showName()).toBe(true);
+    await updateBusinessSettings(t.ctx, settings());
+    expect(await showName()).toBe(false);
+  });
+
   it("needs a size for custom paper and rejects out-of-range values", async () => {
     await expect(updateBusinessSettings(t.ctx, settings({ billPaper: "CUSTOM" }))).rejects.toThrow(
       /paper width/,

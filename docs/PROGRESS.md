@@ -2,6 +2,68 @@
 
 Running log of what has been built, decisions taken, and open items. Newest first.
 
+## Change a customer's balance — done
+
+Owner's report (2026-12-01): unable to edit a customer's balance. The opening balance field only
+holds what they owed at the start, and "+ Add to balance" can only add.
+
+- Customer page → **Balance**: what they owe now (or their advance), and **Change balance**: type
+  what they should owe now (0 clears it, minus = advance) and an optional note. The difference is
+  posted today as one `ADJUSTMENT` entry ("Balance corrected from 10,356.50 to 5,000.00: note"),
+  up or down; nothing earlier is edited. Owner and accountant (`payments.manage`), request id,
+  audit (`src/server/services/payments/balance-adjust.ts`, tested).
+- The opening balance hint now points to Change balance.
+
+## Purchase company from the product; cancel a counter sale — done
+
+Owner's request (2026-11-28).
+
+- **Purchase:** no need to choose the company first. The product search offers every product (with
+  its company) until the first line is added; that product sets the company, and after that only
+  that company's products are offered (one purchase is one company's bill). Choosing a company by
+  hand still works and clears the lines.
+- **Cancel a counter sale made by mistake** (sale page → "Cancel this sale", owner only,
+  `documents.reverse`, with a reason): `cancelCounterSale` reverses the counter payment and any
+  damage deducted, puts the stock back and takes the bill off the customer's account, all by
+  mirror entries dated on the sale day; the bill becomes REVERSED and the sale CANCELLED (kept in
+  the lists, out of every report). Refused for a cleared cheque.
+- Orders still booked or planned were already cancellable ("Cancel order" on the order page).
+- Follow-up (2026-12-01): no reason asked when cancelling a counter sale (a plain confirm).
+- **Undo dispatch** (trip page, owner and accountant, `payments.manage`): a dispatched trip with no
+  day-end entered goes back to Planned. Each order's stock movements are mirrored and its bill's
+  ledger entry reversed, dated on the trip day; the bills are unposted until the next dispatch.
+  Then orders can be added, removed or edited, the trip cancelled, or dispatched again. With a
+  day-end entered: undo that day-end first.
+
+## Business name on print is optional — done
+
+Owner's request (2026-11-28): with a logo, the name should not have to print.
+
+- Settings → Printing: "Print the business name next to the logo" (`Tenant.printBusinessName`,
+  default off; migration `20261128120000_print_business_name`). `PrintProfile.business.showName`
+  = no logo, or ticked. Off: bills (page 1, later pages, compact) and report letterheads show only
+  the logo with the address and phone. On: the name beside the logo. The name itself stays
+  required (used inside the app).
+
+## Expenses: today first, with a date bar — done
+
+Owner's request (2026-11-28): show only today's expenses first, an arrow to go to yesterday, and
+buttons for this week, this month and a date range.
+
+- Date bar above the list (`src/components/list/date-bar.tsx`, reusable): Today / This week /
+  This month / Range / All, with ‹ › arrows stepping a day, week (Monday–Sunday) or month, the
+  period's name between them ("Yesterday · Fri 27 Nov 2026"), no going into the future, and
+  "Back to today / this week / this month". In the URL as `view`, `date`, `from`, `to`
+  (`src/lib/date-view.ts`, unit-tested); old links with only from / to open as a range.
+- The search and filters keep the dates (`ListToolbar` `hidden` and `clearHref`); the Excel
+  export follows the dates shown. The total is shown large ("Spent 500.00 · 1 expense · Today").
+- After saving an expense the list opens on that expense's day.
+- Owner's follow-up (too much space at the top): no page description; the date bar holds the
+  total ("Spent 500.00 · 1 expense") and Excel / Print at its right end; the filters are one slim
+  row (`ListToolbar compact`: no labels above, each dropdown says "Category: All", no Apply
+  button, it applies itself); category totals are small chips. The list starts about half as
+  far down.
+
 ## Logo cleanup on upload — done
 
 Owner's report (2026-11-25, bill #111): the logo printed as a small mark inside a grey square.
