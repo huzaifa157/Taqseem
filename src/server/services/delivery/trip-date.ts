@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { Prisma } from "@/generated/prisma/client";
 import { formatDate } from "@/lib/dates";
-import { dateSchema, idSchema, requiredText } from "@/lib/validation/master";
+import { dateSchema, idSchema } from "@/lib/validation/master";
 
 import { writeAudit } from "../../audit";
 import { assertCan } from "../../auth/permissions";
@@ -23,12 +23,11 @@ import { found } from "../posting";
 const changeTripDateSchema = z.object({
   id: idSchema,
   date: dateSchema("new date"),
-  reason: requiredText("reason", 300),
 });
 
 export async function changeTripDate(ctx: ServiceCtx, input: unknown) {
   assertCan(ctx.user.role, "documents.reverse");
-  const { id, date, reason } = changeTripDateSchema.parse(input);
+  const { id, date } = changeTripDateSchema.parse(input);
   return ctx.db.$transaction(
     async (tx) => {
       const trip = found(
@@ -42,7 +41,7 @@ export async function changeTripDate(ctx: ServiceCtx, input: unknown) {
       if (old.getTime() === date.getTime())
         throw new ServiceError("The trip is already on that date.");
       if (trip.status === "CANCELLED") throw new ServiceError("This trip was cancelled.");
-      const note = `Date corrected from ${formatDate(old)} to ${formatDate(date)}: ${reason}`;
+      const note = `Date corrected from ${formatDate(old)} to ${formatDate(date)}`;
       const orderIds = trip.orders.map((o) => o.id);
 
       // The documents of the trip dated on its day.
@@ -158,7 +157,6 @@ export async function changeTripDate(ctx: ServiceCtx, input: unknown) {
         oldValue: { tripDate: old },
         newValue: {
           tripDate: date,
-          reason,
           orders: trip.orders.map((o) => o.number),
           movedEntries: entries.length,
           movedStock: moves.length,

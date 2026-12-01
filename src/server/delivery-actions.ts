@@ -114,7 +114,6 @@ export async function changeTripDateAction(
     const r = await changeTripDate(ctx, {
       id,
       date: formData.get("date"),
-      reason: formData.get("reason"),
     });
     return {
       message: `Date changed. ${r.orders} order(s), their bills, payments and stock moved.`,

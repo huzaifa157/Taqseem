@@ -139,25 +139,26 @@ const COLUMNS_MM = [6, 48, 52, 14, 14, 22, 22, 22, 16, 16, 20, 9];
  * Empty product rows per stop: the driver writes in what comes back (returns and damage), which
  * can be from an earlier delivery too, so nothing is printed in them.
  */
-export const RETURN_ROWS = 5;
+export const RETURN_ROWS = 3;
 const COLUMNS_TOTAL = COLUMNS_MM.reduce((a, b) => a + b, 0);
 
 /**
  * The driver sheet: one continuous table, a block per stop: the customer, amounts and payment
- * boxes beside RETURN_ROWS (5) empty rows where the driver writes the products that come back
+ * boxes beside RETURN_ROWS (3) empty rows where the driver writes the products that come back
  * (returned and damaged packets, from this delivery or an earlier one). The headings repeat on
  * every page; a stop never splits. Same order as day-end entry. Then the trip total and the cash
- * handover.
+ * handover. Its text shrinks to fit one page (`driver-page`, FitText); a long trip runs on.
  */
 export function DriverSheet({ trip, business }: { trip: DriverSheetView; business: Business }) {
-  const cell = "border border-black/60 px-[0.25em] py-[0.12em] align-top";
+  const cell = "border border-black/60 px-[0.25em] py-[0.08em] align-top";
   const num = `${cell} text-right tabular-nums whitespace-nowrap`;
   const head =
-    "border border-black px-[0.25em] py-[0.15em] text-left align-bottom text-[0.85em] leading-tight font-semibold break-words";
-  const box = "border border-black/60 px-[0.4em] py-[0.2em]";
+    "border border-black px-[0.25em] py-[0.1em] text-left align-bottom text-[0.85em] leading-tight font-semibold break-words";
+  const box = "border border-black/60 px-[0.4em] py-[0.1em]";
   return (
     <section
-      className="paper space-y-[0.6em] bg-white leading-tight text-black"
+      className="driver-page paper space-y-[0.4em] bg-white leading-tight text-black"
+      data-fit-page
       aria-label="Driver sheet"
     >
       <Letterhead
@@ -240,7 +241,7 @@ export function DriverSheet({ trip, business }: { trip: DriverSheetView; busines
         })}
       </table>
 
-      <div className="break-inside-avoid space-y-[0.5em]">
+      <div className="break-inside-avoid space-y-[0.3em]">
         <div className="flex flex-wrap items-stretch gap-[0.5em]">
           <p className={`${box} font-bold`}>
             Trip total · {trip.stops.length} {trip.stops.length === 1 ? "stop" : "stops"}
@@ -267,7 +268,7 @@ export function DriverSheet({ trip, business }: { trip: DriverSheetView; busines
             &nbsp;
           </p>
         </div>
-        <div className="flex justify-between gap-4 pt-[0.8em]">
+        <div className="flex justify-between gap-4 pt-[0.5em]">
           <p>Driver: __________________</p>
           <p>Received by: __________________</p>
           <p>Time: __________</p>
@@ -281,7 +282,7 @@ export function DriverSheet({ trip, business }: { trip: DriverSheetView; busines
 function ReturnCells({ cell }: { cell: string }) {
   return (
     <>
-      <td className={`${cell} h-[1.7em]`} />
+      <td className={`${cell} h-[1.6em]`} />
       <td className={cell} />
       <td className={cell} />
     </>

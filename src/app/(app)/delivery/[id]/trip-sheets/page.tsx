@@ -4,7 +4,13 @@ import { DriverSheet, LoadingSheet } from "@/components/delivery/trip-sheets";
 import { orNotFound } from "@/components/master/page-helpers";
 import { FitText } from "@/components/print/fit-copies";
 import { PrintStyles, PrintToolbar } from "@/components/print/print-frame";
-import { LOADING_SHEET_FONT_PT, LOADING_SHEET_MIN_FONT_PT, tripSheetCss } from "@/lib/print";
+import {
+  DRIVER_SHEET_FONT_PT,
+  DRIVER_SHEET_MIN_FONT_PT,
+  LOADING_SHEET_FONT_PT,
+  LOADING_SHEET_MIN_FONT_PT,
+  tripSheetCss,
+} from "@/lib/print";
 import { requireTenantContext } from "@/server/auth/session";
 import { getDriverSheet } from "@/server/services/delivery/trips";
 import { getPrintProfile } from "@/server/services/settings";
@@ -30,6 +36,11 @@ export default async function TripSheetsPage({ params }: PageProps<"/delivery/[i
         selector=".loading-page[data-fit-page]"
         fontPt={LOADING_SHEET_FONT_PT}
         minPt={LOADING_SHEET_MIN_FONT_PT}
+      />
+      <FitText
+        selector=".driver-page[data-fit-page]"
+        fontPt={DRIVER_SHEET_FONT_PT}
+        minPt={DRIVER_SHEET_MIN_FONT_PT}
       />
       <PrintToolbar
         back={{ href: `/delivery/${id}`, label: `Trip #${trip.number}` }}

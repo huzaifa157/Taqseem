@@ -7,7 +7,8 @@ import { COPY_MIN_FONT_PT } from "@/lib/print";
 /**
  * Shrinks the text of fixed-size boxes just enough for their content to fit (down to `minPt`),
  * instead of cutting it off or spilling onto another page. Runs on screen (the preview has the
- * printed size), once the fonts are in, and again just before printing. Renders nothing.
+ * printed size), once the fonts are in, and again just before printing. A box that still does not
+ * fit at `minPt` is marked `data-overflow` (its CSS may then let it grow). Renders nothing.
  */
 export function FitText({
   selector,
@@ -23,8 +24,10 @@ export function FitText({
       // Measured in the screen layout only, where the boxes have their printed size; in the print
       // layout a box may have no fixed height (any page size), and the size found is kept.
       if (window.matchMedia("print").matches) return;
-      for (const box of document.querySelectorAll<HTMLElement>(selector))
-        shrinkToFit(box, fontPt, minPt);
+      for (const box of document.querySelectorAll<HTMLElement>(selector)) {
+        delete box.dataset.overflow; // measure in the one-page box
+        if (!shrinkToFit(box, fontPt, minPt)) box.dataset.overflow = "";
+      }
     };
     fit();
     void document.fonts?.ready.then(fit);

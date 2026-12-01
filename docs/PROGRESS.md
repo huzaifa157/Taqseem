@@ -2,6 +2,18 @@
 
 Running log of what has been built, decisions taken, and open items. Newest first.
 
+## Driver sheet on one A4 page; trip date change without a reason — done
+
+Owner's request (2026-12-02): the driver sheet took too many pages, and Change date on a trip
+should not ask for a reason.
+
+- Driver sheet: 3 empty rows per stop for returns and damage (was 5), tighter cells, and the
+  text shrinks (9 pt down to 7 pt, `FitText` on `.driver-page`) to fit one landscape A4 page.
+  Up to 13 stops fit on one page; a longer trip runs on to a second page at 7 pt (the box is
+  marked `data-overflow` and grows). Also on the combined loading + driver sheet print.
+- Change date on a trip asks only the right date (`ReasonAction askReason={false}`); the ledger
+  and stock notes read "Date corrected from X to Y".
+
 ## Trips take orders booked for other days — done
 
 Owner's report (2026-12-01): orders could be removed from a trip but earlier orders could not be

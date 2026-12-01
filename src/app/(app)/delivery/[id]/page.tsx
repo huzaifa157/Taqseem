@@ -178,6 +178,7 @@ export default async function TripPage({ params, searchParams }: PageProps<"/del
           action={changeTripDateAction.bind(null, id)}
           label="Change date"
           destructive={false}
+          askReason={false}
           date={{ label: "Right date", defaultValue: toDateInput(trip.tripDate) }}
           description="Entered for the wrong day? The trip, its orders, bills, payments collected, returns, damage claims and petrol move to this date, also after dispatch and day-end. Each day's report follows."
         />

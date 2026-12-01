@@ -205,6 +205,8 @@ export const TRIP_SHEET_PAGE_MM = { width: 297, height: 210, marginX: 14, margin
 /** The printable width of a trip sheet: the screen preview is laid out at this width. */
 export const TRIP_SHEET_INNER_WIDTH_MM = TRIP_SHEET_PAGE_MM.width - 2 * TRIP_SHEET_PAGE_MM.marginX;
 export const DRIVER_SHEET_FONT_PT = 9;
+/** The driver sheet shrinks down to this to fit one page; a longer trip goes on to more pages. */
+export const DRIVER_SHEET_MIN_FONT_PT = 7;
 /** The driver sheet's text when printed upright (portrait), so its 14 columns still fit. */
 export const DRIVER_SHEET_PORTRAIT_FONT_PT = 6.5;
 export const LOADING_SHEET_FONT_PT = 13;
@@ -217,6 +219,9 @@ export function tripSheetCss(): string {
     `.print-root { font-size: ${DRIVER_SHEET_FONT_PT}pt; }`,
     // On screen the loading sheet is one landscape page, so the fitting measures that page.
     `@media screen { .loading-page { width: ${mm(width - 2 * marginX)}; height: ${mm(height - 2 * marginY - 1)}; overflow: hidden; box-sizing: border-box; } }`,
+    // The driver sheet is measured against one page too; if it still does not fit at the smallest
+    // text (data-overflow), it runs on over more pages.
+    `@media screen { .driver-page { width: ${mm(width - 2 * marginX)}; height: ${mm(height - 2 * marginY - 1)}; overflow: hidden; box-sizing: border-box; } .driver-page[data-overflow] { height: auto; overflow: visible; } }`,
     `@media print { .loading-page { break-after: page; } .loading-page:last-child { break-after: auto; } }`,
     `@media print and (orientation: portrait) { .print-root { font-size: ${DRIVER_SHEET_PORTRAIT_FONT_PT}pt; } }`,
   ].join("\n");
