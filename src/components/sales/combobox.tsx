@@ -39,6 +39,8 @@ export function Combobox<T>({
   onInputKeyDown,
   floating = false,
   tabPicks = false,
+  initialQuery = "",
+  onClose,
 }: {
   label: string;
   items: T[];
@@ -78,9 +80,16 @@ export function Combobox<T>({
    * straight on to the dozens). With no suggestions showing, Tab moves on as usual.
    */
   tabPicks?: boolean;
+  /**
+   * Starts with this already typed (selected, so typing replaces it) and its matches showing:
+   * changing an item shows the ones that start the same way.
+   */
+  initialQuery?: string;
+  /** Called when the box is left (Esc, or focus moves away) without picking anything. */
+  onClose?: () => void;
 }) {
   const id = useId();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [place, setPlace] = useState<React.CSSProperties | null>(null);
@@ -171,14 +180,18 @@ export function Combobox<T>({
           setActive(0);
           measure();
         }}
-        onFocus={() => {
+        onFocus={(e) => {
           // Back in the box before the last blur's close ran (fast typing): keep the list open.
           clearTimeout(closeTimer.current);
           setOpen(true);
           measure();
+          if (initialQuery && e.target.value === initialQuery) e.target.select();
         }}
         onBlur={() => {
-          closeTimer.current = setTimeout(() => setOpen(false), 150);
+          closeTimer.current = setTimeout(() => {
+            setOpen(false);
+            onClose?.();
+          }, 150);
         }}
         onKeyDown={(e) => {
           onInputKeyDown?.(e, showList);
@@ -204,6 +217,7 @@ export function Combobox<T>({
             if (query || showList) e.preventDefault();
             setOpen(false);
             setQuery("");
+            onClose?.();
           }
         }}
       />

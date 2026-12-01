@@ -212,11 +212,26 @@ export function OrderEntry({
   // "Take off the bill" (deduct) or "Exchange (no charge)": goods for goods, no money.
   const [damageMode, setDamageMode] = useState<"deduct" | "exchange">("deduct");
   const exchange = counter && damageMode === "exchange";
-  // Exchange: what the customer takes for the damage (`same`: follows the damaged quantity).
-  const [givenLines, setGivenLines] = useState<{ productId: string; qty: string; same: boolean }[]>(
-    [],
-  );
+  // Exchange: what the customer takes for the damage. `from`: the damaged item it was offered for;
+  // `same`: its quantity still follows that item's.
+  const [givenLines, setGivenLines] = useState<
+    { productId: string; qty: string; same: boolean; from: string | null }[]
+  >([]);
   const givenSearch = useRef<HTMLInputElement>(null);
+  // The given item being changed for another (a click on its name).
+  const [swapping, setSwapping] = useState<string | null>(null);
+  const swapGiven = (oldId: string, newId: string) => {
+    setGivenLines((gs) =>
+      gs.some((g) => g.productId === newId && newId !== oldId)
+        ? gs.filter((g) => g.productId !== oldId)
+        : gs.map((g) => (g.productId === oldId ? { ...g, productId: newId } : g)),
+    );
+    setSwapping(null);
+    setTimeout(() => {
+      const box = document.getElementById(`give-qty-${newId}`);
+      if (box instanceof HTMLInputElement) box.select();
+    }, 0);
+  };
   const switchDamageMode = (mode: "deduct" | "exchange") => {
     setDamageMode(mode);
     // Switching to exchange offers the same items back, in the same quantities.
@@ -224,12 +239,17 @@ export function OrderEntry({
       setGivenLines((gs) =>
         gs.length
           ? gs
-          : damageLines.map((l) => ({ productId: l.productId, qty: l.qty, same: true })),
+          : damageLines.map((l) => ({
+              productId: l.productId,
+              qty: l.qty,
+              same: true,
+              from: l.productId,
+            })),
       );
   };
   const setDamagedQty = (productId: string, qty: string) => {
     setDamageLines((ls) => ls.map((x) => (x.productId === productId ? { ...x, qty } : x)));
-    setGivenLines((gs) => gs.map((g) => (g.productId === productId && g.same ? { ...g, qty } : g)));
+    setGivenLines((gs) => gs.map((g) => (g.from === productId && g.same ? { ...g, qty } : g)));
   };
   const [allowOver, setAllowOver] = useState(false);
   // A customer not in the list yet: created with the order from name and phone.
@@ -500,7 +520,9 @@ export function OrderEntry({
           e.preventDefault();
           if (target.id.startsWith("dmg-qty-") && exchange) {
             // Exchange: on to what is given for it, or the next damaged item.
-            const give = document.getElementById(target.id.replace("dmg-qty-", "give-qty-"));
+            const give = document.querySelector(
+              `[data-from="${target.id.replace("dmg-qty-", "")}"]`,
+            );
             if (give instanceof HTMLInputElement) give.select();
             else damageSearch.current?.focus();
           } else if (target.id.startsWith("give-qty-")) {
@@ -1133,15 +1155,15 @@ export function OrderEntry({
             aria-labelledby="damage-heading"
             className="bg-card overflow-hidden rounded-xl border"
           >
-            <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-2">
+            <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-2.5">
               <h2 id="damage-heading" className="font-semibold">
-                Damage brought back
+                Damage / exchange
               </h2>
               {/* Two simple ways: money off this bill, or goods for goods (no money). */}
               <div
                 role="radiogroup"
                 aria-label="What happens to the damage"
-                className="bg-muted flex rounded-md p-0.5 text-sm"
+                className="bg-muted flex rounded-lg p-1 text-sm"
               >
                 {(
                   [
@@ -1151,7 +1173,13 @@ export function OrderEntry({
                 ).map(([value, label]) => (
                   <label
                     key={value}
-                    className={`cursor-pointer rounded px-3 py-1 ${damageMode === value ? "bg-background font-medium shadow-xs" : "text-muted-foreground"} ${!isNew && value === "exchange" ? "hidden" : ""}`}
+                    className={cn(
+                      "cursor-pointer rounded-md px-4 py-1.5 transition-colors",
+                      damageMode === value
+                        ? "bg-background font-semibold shadow-sm"
+                        : "text-muted-foreground hover:text-foreground",
+                      !isNew && value === "exchange" && "hidden",
+                    )}
                   >
                     <input
                       type="radio"
@@ -1165,232 +1193,277 @@ export function OrderEntry({
                   </label>
                 ))}
               </div>
-              <span className="text-muted-foreground text-xs">
+              <p className="text-muted-foreground basis-full text-xs sm:ml-auto sm:basis-auto">
                 {exchange
-                  ? "No money either way. Damaged goods go to damaged stock; the company is claimed."
-                  : "Their value comes off this bill. Damaged goods go to damaged stock; the company is claimed."}
-              </span>
+                  ? "Goods for goods, no money. Damage goes to damaged stock and is claimed from the company."
+                  : "Its value comes off this bill. Damage goes to damaged stock and is claimed from the company."}
+              </p>
             </header>
-            <table className="w-full text-sm">
-              <tbody>
-                {damageLines.map((l) => {
-                  const product = productById.get(l.productId);
-                  if (!product) return null;
-                  return (
-                    <tr key={l.productId} className="border-b">
-                      <td className="px-3 py-1">
-                        <span className="text-muted-foreground mr-1 text-xs">Damaged</span>
-                        {product.name}{" "}
-                        <span className="text-muted-foreground font-mono text-xs">
-                          {product.code}
-                        </span>
-                        <input
-                          type="hidden"
-                          name={exchange ? "exchangeProductId" : "damageProductId"}
-                          value={l.productId}
-                        />
-                      </td>
-                      <td className="w-28 px-3 py-1">
-                        <Input
-                          id={`dmg-qty-${l.productId}`}
-                          name={exchange ? "exchangeQuantity" : "damageQuantity"}
-                          inputMode="decimal"
-                          autoComplete="off"
-                          placeholder="dz or 6pk"
-                          aria-label={`Damaged ${product.name}`}
-                          value={l.qty}
-                          onChange={(e) => setDamagedQty(l.productId, e.target.value)}
-                          className="h-8 text-right tabular-nums"
-                        />
-                      </td>
-                      {exchange ? (
-                        <td className="w-64 px-3 py-1" />
-                      ) : (
-                        <>
-                          <td className="w-32 px-3 py-1">
-                            <Input
-                              id={`dmg-rate-${l.productId}`}
-                              name="damageRate"
-                              inputMode="decimal"
-                              autoComplete="off"
-                              aria-label={`Rate of damaged ${product.name}`}
-                              title="What the customer pays per dozen; change it if agreed otherwise"
-                              value={damageRate(l)}
-                              onChange={(e) =>
-                                setDamageLines((ls) =>
-                                  ls.map((x) =>
-                                    x.productId === l.productId
-                                      ? { ...x, rate: e.target.value }
-                                      : x,
-                                  ),
-                                )
-                              }
-                              className="h-8 text-right tabular-nums"
-                            />
-                          </td>
-                          <td className="w-32 px-3 py-1 text-right font-semibold tabular-nums">
-                            {damageValue(l) ? `−${formatMoney(damageValue(l).toFixed(2))}` : ""}
-                          </td>
-                        </>
-                      )}
-                      <td className="w-8 px-2 py-1 text-center">
-                        <button
-                          type="button"
-                          className="text-destructive hover:bg-destructive/10 rounded px-1.5 font-semibold"
-                          aria-label={`Remove damaged ${product.name}`}
-                          onClick={() =>
-                            setDamageLines((ls) => ls.filter((x) => x.productId !== l.productId))
-                          }
-                        >
-                          ×
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-                <tr className="bg-destructive/5">
-                  <td className="px-3 py-1.5" colSpan={5}>
-                    <Combobox
+
+            {exchange ? (
+              <div className="bg-border grid gap-px md:grid-cols-2">
+                {/* Left: what the customer brought back. */}
+                <div className="bg-card flex flex-col">
+                  <h3 className="bg-destructive/10 text-destructive flex items-center justify-between px-4 py-1.5 text-sm font-semibold">
+                    <span>Brought back (damaged)</span>
+                    <span className="text-xs font-normal">dozens or 6pk</span>
+                  </h3>
+                  <ul className="divide-y">
+                    {damageLines.map((l) => {
+                      const product = productById.get(l.productId);
+                      if (!product) return null;
+                      return (
+                        <li key={l.productId} className="flex items-center gap-2 px-4 py-1.5">
+                          <span className="min-w-0 flex-1 truncate text-sm">
+                            {product.name}{" "}
+                            <span className="text-muted-foreground font-mono text-xs">
+                              {product.code}
+                            </span>
+                          </span>
+                          <input type="hidden" name="exchangeProductId" value={l.productId} />
+                          <Input
+                            id={`dmg-qty-${l.productId}`}
+                            name="exchangeQuantity"
+                            inputMode="decimal"
+                            autoComplete="off"
+                            placeholder="dz"
+                            aria-label={`Damaged ${product.name}`}
+                            value={l.qty}
+                            onChange={(e) => setDamagedQty(l.productId, e.target.value)}
+                            className="h-8 w-20 text-right tabular-nums"
+                          />
+                          <RemoveButton
+                            label={`Remove damaged ${product.name}`}
+                            onClick={() =>
+                              setDamageLines((ls) => ls.filter((x) => x.productId !== l.productId))
+                            }
+                          />
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <div className="mt-auto px-4 py-2">
+                    <ProductPicker
                       label="Damaged item"
-                      hideLabel
-                      floating
-                      tabPicks
+                      products={products}
                       inputRef={damageSearch}
-                      inputClassName="h-8 bg-background"
-                      items={products}
-                      getKey={(p) => p.id}
-                      rank={(p, q) => rankText(q, p.code, p.name, p.companyName)}
-                      render={(p) => (
-                        <span>
-                          {p.name} <span className="font-mono text-xs">{p.code}</span>
-                          <span className="text-muted-foreground"> · {p.companyName}</span>
-                        </span>
-                      )}
+                      placeholder={
+                        damageLines.length ? "Another damaged item…" : "Damaged item: code or name"
+                      }
                       onSelect={(p) => {
                         setDamageLines((ls) =>
                           ls.some((x) => x.productId === p.id)
                             ? ls
                             : [...ls, { productId: p.id, qty: "", rate: null }],
                         );
-                        // An exchange is usually the same item: offered by itself, changeable.
-                        if (exchange)
-                          setGivenLines((gs) =>
-                            gs.some((g) => g.productId === p.id)
-                              ? gs
-                              : [...gs, { productId: p.id, qty: "", same: true }],
-                          );
-                        setTimeout(
-                          () =>
-                            (
-                              document.getElementById(`dmg-qty-${p.id}`) as HTMLInputElement | null
-                            )?.focus(),
-                          0,
+                        // Usually the same item goes back: offered by itself, easy to change.
+                        setGivenLines((gs) =>
+                          gs.some((g) => g.productId === p.id)
+                            ? gs
+                            : [...gs, { productId: p.id, qty: "", same: true, from: p.id }],
                         );
+                        focusLater(`dmg-qty-${p.id}`);
                       }}
-                      placeholder="Damaged item code or name, then Enter"
                     />
-                  </td>
-                </tr>
-                {exchange ? (
-                  <>
+                  </div>
+                </div>
+
+                {/* Right: what the customer takes instead. A click on the name changes it. */}
+                <div className="bg-card flex flex-col">
+                  <h3 className="flex items-center justify-between bg-emerald-500/10 px-4 py-1.5 text-sm font-semibold text-emerald-800 dark:text-emerald-300">
+                    <span>Given in exchange</span>
+                    <span className="text-xs font-normal">click a name to change it</span>
+                  </h3>
+                  <ul className="divide-y">
                     {givenLines.map((g) => {
                       const product = productById.get(g.productId);
                       if (!product) return null;
                       return (
-                        <tr key={`give-${g.productId}`} className="border-b bg-emerald-500/5">
-                          <td className="px-3 py-1">
-                            <span className="mr-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                              Given
-                            </span>
-                            {product.name}{" "}
-                            <span className="text-muted-foreground font-mono text-xs">
-                              {product.code}
-                            </span>
-                            <input type="hidden" name="givenProductId" value={g.productId} />
-                          </td>
-                          <td className="w-28 px-3 py-1">
-                            <Input
-                              id={`give-qty-${g.productId}`}
-                              name="givenQuantity"
-                              inputMode="decimal"
-                              autoComplete="off"
-                              placeholder="dz or 6pk"
-                              aria-label={`Given ${product.name}`}
-                              value={g.qty}
-                              onChange={(e) =>
-                                setGivenLines((gs) =>
-                                  gs.map((x) =>
-                                    x.productId === g.productId
-                                      ? { ...x, qty: e.target.value, same: false }
-                                      : x,
-                                  ),
-                                )
-                              }
-                              className="h-8 text-right tabular-nums"
-                            />
-                          </td>
-                          <td className="w-64 px-3 py-1" />
-                          <td className="w-8 px-2 py-1 text-center">
+                        <li key={g.productId} className="flex items-center gap-2 px-4 py-1.5">
+                          <input type="hidden" name="givenProductId" value={g.productId} />
+                          {swapping === g.productId ? (
+                            <div className="min-w-0 flex-1">
+                              <ProductPicker
+                                label={`Change ${product.name} for`}
+                                products={products.filter((p) => p.id !== g.productId)}
+                                initialQuery={firstWord(product.name)}
+                                autoFocus
+                                placeholder="Change for: code or name"
+                                onClose={() => setSwapping(null)}
+                                onSelect={(p) => swapGiven(g.productId, p.id)}
+                              />
+                            </div>
+                          ) : (
                             <button
                               type="button"
-                              className="text-destructive hover:bg-destructive/10 rounded px-1.5 font-semibold"
-                              aria-label={`Remove given ${product.name}`}
-                              onClick={() =>
-                                setGivenLines((gs) => gs.filter((x) => x.productId !== g.productId))
-                              }
+                              title="Change for another item"
+                              onClick={() => setSwapping(g.productId)}
+                              className="hover:bg-muted group min-w-0 flex-1 truncate rounded px-1 py-0.5 text-left text-sm"
                             >
-                              ×
+                              <span className="decoration-muted-foreground/50 underline decoration-dashed underline-offset-4 group-hover:decoration-solid">
+                                {product.name}
+                              </span>{" "}
+                              <span className="text-muted-foreground font-mono text-xs">
+                                {product.code}
+                              </span>
+                              <span className="text-muted-foreground ml-1 text-xs opacity-0 group-hover:opacity-100">
+                                ✎ change
+                              </span>
                             </button>
-                          </td>
-                        </tr>
+                          )}
+                          <Input
+                            id={`give-qty-${g.productId}`}
+                            data-from={g.from ?? undefined}
+                            name="givenQuantity"
+                            inputMode="decimal"
+                            autoComplete="off"
+                            placeholder="dz"
+                            aria-label={`Given ${product.name}`}
+                            value={g.qty}
+                            onChange={(e) =>
+                              setGivenLines((gs) =>
+                                gs.map((x) =>
+                                  x.productId === g.productId
+                                    ? { ...x, qty: e.target.value, same: false }
+                                    : x,
+                                ),
+                              )
+                            }
+                            className="h-8 w-20 text-right tabular-nums"
+                          />
+                          <RemoveButton
+                            label={`Remove given ${product.name}`}
+                            onClick={() =>
+                              setGivenLines((gs) => gs.filter((x) => x.productId !== g.productId))
+                            }
+                          />
+                        </li>
                       );
                     })}
-                    <tr className="bg-emerald-500/5">
-                      <td className="px-3 py-1.5" colSpan={5}>
-                        <Combobox
-                          label="Item given in exchange"
-                          hideLabel
-                          floating
-                          tabPicks
-                          inputRef={givenSearch}
-                          inputClassName="h-8 bg-background"
-                          items={products}
-                          getKey={(p) => p.id}
-                          rank={(p, q) => rankText(q, p.code, p.name, p.companyName)}
-                          render={(p) => (
-                            <span>
-                              {p.name} <span className="font-mono text-xs">{p.code}</span>
-                              <span className="text-muted-foreground"> · {p.companyName}</span>
-                            </span>
-                          )}
-                          onSelect={(p) => {
-                            setGivenLines((gs) =>
-                              gs.some((x) => x.productId === p.id)
-                                ? gs
-                                : [...gs, { productId: p.id, qty: "", same: false }],
-                            );
-                            setTimeout(
-                              () =>
-                                (
-                                  document.getElementById(
-                                    `give-qty-${p.id}`,
-                                  ) as HTMLInputElement | null
-                                )?.focus(),
-                              0,
-                            );
-                          }}
-                          placeholder="Another item given instead? Code or name, then Enter"
-                        />
-                      </td>
-                    </tr>
-                  </>
-                ) : null}
-              </tbody>
-            </table>
-            <p className="bg-muted/40 border-t px-4 py-1.5 text-right text-sm">
+                    {givenLines.length === 0 ? (
+                      <li className="text-muted-foreground px-4 py-2 text-sm">
+                        Pick a damaged item: the same item is offered here.
+                      </li>
+                    ) : null}
+                  </ul>
+                  <div className="mt-auto px-4 py-2">
+                    <ProductPicker
+                      label="Item given in exchange"
+                      products={products}
+                      inputRef={givenSearch}
+                      placeholder="Add another item given…"
+                      onSelect={(p) => {
+                        setGivenLines((gs) =>
+                          gs.some((x) => x.productId === p.id)
+                            ? gs
+                            : [...gs, { productId: p.id, qty: "", same: false, from: null }],
+                        );
+                        focusLater(`give-qty-${p.id}`);
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <table className="w-full text-sm">
+                <thead className="text-muted-foreground bg-muted/40 text-xs">
+                  <tr>
+                    <th className="px-4 py-1.5 text-left font-medium">Damaged item</th>
+                    <th className="w-28 px-3 py-1.5 text-right font-medium">Dozens / 6pk</th>
+                    <th className="w-32 px-3 py-1.5 text-right font-medium">Rate / dz</th>
+                    <th className="w-32 px-3 py-1.5 text-right font-medium">Off the bill</th>
+                    <th className="w-10" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {damageLines.map((l) => {
+                    const product = productById.get(l.productId);
+                    if (!product) return null;
+                    return (
+                      <tr key={l.productId} className="border-b">
+                        <td className="px-4 py-1.5">
+                          {product.name}{" "}
+                          <span className="text-muted-foreground font-mono text-xs">
+                            {product.code}
+                          </span>
+                          <input type="hidden" name="damageProductId" value={l.productId} />
+                        </td>
+                        <td className="px-3 py-1">
+                          <Input
+                            id={`dmg-qty-${l.productId}`}
+                            name="damageQuantity"
+                            inputMode="decimal"
+                            autoComplete="off"
+                            placeholder="dz"
+                            aria-label={`Damaged ${product.name}`}
+                            value={l.qty}
+                            onChange={(e) => setDamagedQty(l.productId, e.target.value)}
+                            className="h-8 text-right tabular-nums"
+                          />
+                        </td>
+                        <td className="px-3 py-1">
+                          <Input
+                            id={`dmg-rate-${l.productId}`}
+                            name="damageRate"
+                            inputMode="decimal"
+                            autoComplete="off"
+                            aria-label={`Rate of damaged ${product.name}`}
+                            title="What the customer pays per dozen; change it if agreed otherwise"
+                            value={damageRate(l)}
+                            onChange={(e) =>
+                              setDamageLines((ls) =>
+                                ls.map((x) =>
+                                  x.productId === l.productId ? { ...x, rate: e.target.value } : x,
+                                ),
+                              )
+                            }
+                            className="h-8 text-right tabular-nums"
+                          />
+                        </td>
+                        <td className="text-destructive px-3 py-1.5 text-right font-semibold tabular-nums">
+                          {damageValue(l) ? `−${formatMoney(damageValue(l).toFixed(2))}` : ""}
+                        </td>
+                        <td className="px-2 py-1 text-center">
+                          <RemoveButton
+                            label={`Remove damaged ${product.name}`}
+                            onClick={() =>
+                              setDamageLines((ls) => ls.filter((x) => x.productId !== l.productId))
+                            }
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  <tr>
+                    <td className="px-4 py-2" colSpan={5}>
+                      <ProductPicker
+                        label="Damaged item"
+                        products={products}
+                        inputRef={damageSearch}
+                        placeholder={
+                          damageLines.length
+                            ? "Another damaged item…"
+                            : "Damaged item: code or name, then Enter"
+                        }
+                        onSelect={(p) => {
+                          setDamageLines((ls) =>
+                            ls.some((x) => x.productId === p.id)
+                              ? ls
+                              : [...ls, { productId: p.id, qty: "", rate: null }],
+                          );
+                          focusLater(`dmg-qty-${p.id}`);
+                        }}
+                      />
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            )}
+
+            <p className="bg-muted/40 border-t px-4 py-2 text-right text-sm">
               {exchange ? (
                 <>
-                  Exchange: goods for goods, <strong>no charge</strong>.{" "}
+                  <strong>No charge.</strong>{" "}
                   {lines.length === 0
                     ? "Nothing else on the bill: saving records just the exchange."
                     : `The bill stays ${formatMoney(total.netAmount)}.`}
@@ -1398,8 +1471,10 @@ export function OrderEntry({
               ) : (
                 <>
                   Bill {formatMoney(total.netAmount)} − damage{" "}
-                  <strong className="tabular-nums">{formatMoney(damageTotal.toFixed(2))}</strong> ={" "}
-                  <strong className="tabular-nums">{formatMoney(due.toFixed(2))}</strong> to pay
+                  <strong className="text-destructive tabular-nums">
+                    {formatMoney(damageTotal.toFixed(2))}
+                  </strong>{" "}
+                  = <strong className="tabular-nums">{formatMoney(due.toFixed(2))}</strong> to pay
                 </>
               )}
             </p>
@@ -2195,4 +2270,77 @@ function PaidNow({
       </div>
     </fieldset>
   );
+}
+
+/** A product search box for the damage / exchange panel (code or name, Enter or Tab picks). */
+function ProductPicker({
+  label,
+  products,
+  onSelect,
+  placeholder,
+  inputRef,
+  initialQuery,
+  autoFocus,
+  onClose,
+}: {
+  label: string;
+  products: Product[];
+  onSelect: (p: Product) => void;
+  placeholder: string;
+  inputRef?: React.Ref<HTMLInputElement>;
+  initialQuery?: string;
+  autoFocus?: boolean;
+  onClose?: () => void;
+}) {
+  return (
+    <Combobox
+      label={label}
+      hideLabel
+      floating
+      tabPicks
+      inputRef={inputRef}
+      inputClassName="h-8 bg-background"
+      items={products}
+      getKey={(p) => p.id}
+      rank={(p, q) => rankText(q, p.code, p.name, p.companyName)}
+      render={(p) => (
+        <span>
+          {p.name} <span className="font-mono text-xs">{p.code}</span>
+          <span className="text-muted-foreground"> · {p.companyName}</span>
+        </span>
+      )}
+      onSelect={onSelect}
+      placeholder={placeholder}
+      initialQuery={initialQuery}
+      autoFocus={autoFocus}
+      onClose={onClose}
+    />
+  );
+}
+
+function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="text-destructive hover:bg-destructive/10 rounded px-1.5 font-semibold"
+      aria-label={label}
+      onClick={onClick}
+    >
+      ×
+    </button>
+  );
+}
+
+/** What a product's name starts with ("Lays Masala 20" → "Lays"): to suggest its look-alikes. */
+function firstWord(name: string) {
+  const word = name.trim().split(/\s+/)[0] ?? "";
+  return word.length >= 2 ? word : name.trim().slice(0, 3);
+}
+
+/** Focuses (and selects) a box once React has drawn it. */
+function focusLater(id: string) {
+  setTimeout(() => {
+    const box = document.getElementById(id);
+    if (box instanceof HTMLInputElement) box.select();
+  }, 0);
 }

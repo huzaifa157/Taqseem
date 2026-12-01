@@ -2,6 +2,20 @@
 
 Running log of what has been built, decisions taken, and open items. Newest first.
 
+## Counter sale: clearer damage / exchange panel; change a given item — done
+
+Owner's request (2026-12-02): a better layout under Damage / exchange, and in an exchange a
+click on the item given should let it be changed, suggesting items that start the same way.
+
+- Take off the bill: a table with headings (damaged item, dozens, rate / dz, off the bill).
+- Exchange (no charge): two columns, "Brought back (damaged)" in red and "Given in exchange" in
+  green, each with its own search box.
+- A click on a given item's name opens a search pre-filled with the name's first word
+  ("Wavy Chips Rs20" → "Wavy", selected so typing replaces it), listing look-alikes; picking one
+  swaps the item and keeps its quantity. Esc or clicking away keeps the old item. Given lines
+  remember the damaged item they were offered for (`from`), so after a swap the given quantity
+  still follows the damaged quantity. `Combobox` gains `initialQuery` and `onClose`.
+
 ## Driver sheet on one A4 page; trip date change without a reason — done
 
 Owner's request (2026-12-02): the driver sheet took too many pages, and Change date on a trip
