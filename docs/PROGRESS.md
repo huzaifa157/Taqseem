@@ -2,6 +2,20 @@
 
 Running log of what has been built, decisions taken, and open items. Newest first.
 
+## Trip sheets on A5 (default) or A4; no Sign column — done
+
+Owner's request (2026-12-02): the loading and driver sheets should fit A5 properly (the office
+uses A5 more); the driver sheet's Sign column goes, to save space.
+
+- `TripPaper` "A5" | "A4" (lib/print.ts `TRIP_SHEET_PAGES`): page size, margins (A5 9 × 7 mm)
+  and text sizes for each. The sheets open on A5; an A5 / A4 switch in the toolbar (`?paper=a4`).
+  No @page size is set, so the print dialog keeps its paper, layout and two-sided controls; the
+  hint says which paper to choose.
+- Driver sheet: no Sign column (its width went to cash, online and cheque). Handwriting rows
+  stay at least 3.9 mm tall on small text. A5: up to 9 shops on one page (7 pt down to 5.5 pt),
+  then a second page; A4 unchanged (13 shops). Loading sheet: A5 starts at 10 pt, shrinks to
+  5.5 pt for a big load.
+
 ## Counter sale: clearer damage / exchange panel; change a given item — done
 
 Owner's request (2026-12-02): a better layout under Damage / exchange, and in an exchange a

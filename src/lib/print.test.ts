@@ -87,7 +87,7 @@ describe("print CSS", () => {
   });
 
   it("trip sheets leave paper and layout to the print dialog; the loading sheet fits a landscape page", () => {
-    const css = tripSheetCss();
+    const css = tripSheetCss("A4");
     // No size: the dialog keeps its paper and portrait / landscape choices.
     // Room at the sides, where printers cut off the edge.
     expect(css).toContain("@page { margin: 10mm 14mm; }");

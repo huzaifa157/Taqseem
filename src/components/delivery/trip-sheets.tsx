@@ -5,7 +5,7 @@ import { formatDozens, formatDozensCell } from "@/lib/units";
 import type { getDriverSheet, TripView } from "@/server/services/delivery/trips";
 import type { getPrintProfile } from "@/server/services/settings";
 
-// The two printed trip sheets (lib/print.ts tripSheetCss), meant for A4 sideways but fitting
+// The two printed trip sheets (lib/print.ts tripSheetCss), laid out for A5 or A4 sideways but fitting
 // whatever the print dialog chooses: the loading sheet (one landscape page: what to load, and the
 // stops) and the driver sheet (one continuous table the driver fills in). Printed alone, or
 // together on the two sides of one sheet.
@@ -131,10 +131,10 @@ export function LoadingSheet({ trip, business }: { trip: TripView; business: Bus
 
 /**
  * Column widths as shares of the page width (in mm of a landscape A4 inside its margins): #,
- * customer, product, returned, damaged, bill, previous, due, cash, online, cheque, sign.
+ * customer, product, returned, damaged, bill, previous, due, cash, online, cheque.
  * Amounts have room for 12,345,678.00 in landscape; upright, the text is smaller to match.
  */
-const COLUMNS_MM = [6, 48, 52, 14, 14, 22, 22, 22, 16, 16, 20, 9];
+const COLUMNS_MM = [6, 48, 52, 14, 14, 22, 22, 22, 18, 18, 22];
 /**
  * Empty product rows per stop: the driver writes in what comes back (returns and damage), which
  * can be from an earlier delivery too, so nothing is printed in them.
@@ -192,7 +192,6 @@ export function DriverSheet({ trip, business }: { trip: DriverSheetView; busines
             <th className={head}>Cash</th>
             <th className={head}>Online (ref.)</th>
             <th className={head}>Cheque no. bank date</th>
-            <th className={head}>Sign</th>
           </tr>
         </thead>
         {trip.stops.map((o, i) => {
@@ -226,7 +225,6 @@ export function DriverSheet({ trip, business }: { trip: DriverSheetView; busines
                 <td rowSpan={rows} className={`${num} font-bold`}>
                   {formatMoney(o.amounts.due)}
                 </td>
-                <td rowSpan={rows} className={cell} />
                 <td rowSpan={rows} className={cell} />
                 <td rowSpan={rows} className={cell} />
                 <td rowSpan={rows} className={cell} />
@@ -282,7 +280,8 @@ export function DriverSheet({ trip, business }: { trip: DriverSheetView; busines
 function ReturnCells({ cell }: { cell: string }) {
   return (
     <>
-      <td className={`${cell} h-[1.6em]`} />
+      {/* Room to write by hand, also when the text is small (A5). */}
+      <td className={`${cell} h-[max(1.6em,3.9mm)]`} />
       <td className={cell} />
       <td className={cell} />
     </>

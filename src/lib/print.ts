@@ -192,38 +192,67 @@ export function statementPageCss(s: PrintSettings): string {
 /**
  * Trip sheets (loading sheet, driver sheet, or both front and back). No page size or orientation
  * is set, so the print dialog keeps all its controls (paper, portrait / landscape, two-sided):
- * the sheets fit whatever is chosen. Landscape A4 is the intended layout: the loading sheet's text
+ * the sheets fit whatever is chosen. They are laid out for A5 or A4 sideways (TripPaper): the loading sheet's text
  * starts large and shrinks only as much as a big load needs to stay on one landscape page (the
  * front), and the driver sheet's columns are shares of the page width, in smaller text when the
  * page is upright.
  */
-/**
- * Landscape A4 with room at the edges: 14 mm at the sides (most printers cannot print the outer
- * 4–6 mm, and the sides were cut off with 7 mm), 10 mm top and bottom.
- */
-export const TRIP_SHEET_PAGE_MM = { width: 297, height: 210, marginX: 14, marginY: 10 } as const;
-/** The printable width of a trip sheet: the screen preview is laid out at this width. */
-export const TRIP_SHEET_INNER_WIDTH_MM = TRIP_SHEET_PAGE_MM.width - 2 * TRIP_SHEET_PAGE_MM.marginX;
-export const DRIVER_SHEET_FONT_PT = 9;
-/** The driver sheet shrinks down to this to fit one page; a longer trip goes on to more pages. */
-export const DRIVER_SHEET_MIN_FONT_PT = 7;
-/** The driver sheet's text when printed upright (portrait), so its 14 columns still fit. */
-export const DRIVER_SHEET_PORTRAIT_FONT_PT = 6.5;
-export const LOADING_SHEET_FONT_PT = 13;
-export const LOADING_SHEET_MIN_FONT_PT = 7;
+/** The paper the trip sheets are laid out for (A5 is the office's usual paper). */
+export type TripPaper = "A5" | "A4";
+export const TRIP_PAPERS: readonly TripPaper[] = ["A5", "A4"];
+export function tripPaper(value: unknown): TripPaper {
+  return typeof value === "string" && value.toUpperCase() === "A4" ? "A4" : "A5";
+}
 
-export function tripSheetCss(): string {
-  const { width, height, marginX, marginY } = TRIP_SHEET_PAGE_MM;
+/**
+ * Each paper, sideways, with room at the edges (most printers cannot print the outer 4–6 mm; the
+ * sides of A4 were cut off with 7 mm), and the text sizes: the loading sheet starts large and
+ * shrinks only as a big load needs; the driver sheet shrinks to fit one page, then runs on.
+ */
+export const TRIP_SHEET_PAGES = {
+  A4: {
+    width: 297,
+    height: 210,
+    marginX: 14,
+    marginY: 10,
+    driverFontPt: 9,
+    driverMinPt: 7,
+    portraitFontPt: 6.5,
+    loadingFontPt: 13,
+    loadingMinPt: 7,
+  },
+  A5: {
+    width: 210,
+    height: 148,
+    marginX: 9,
+    marginY: 7,
+    driverFontPt: 7,
+    driverMinPt: 5.5,
+    portraitFontPt: 5,
+    loadingFontPt: 10,
+    loadingMinPt: 5.5,
+  },
+} as const satisfies Record<TripPaper, Record<string, number>>;
+
+/** The printable width of a trip sheet: the screen preview is laid out at this width. */
+export function tripSheetInnerWidthMm(paper: TripPaper): number {
+  const page = TRIP_SHEET_PAGES[paper];
+  return page.width - 2 * page.marginX;
+}
+
+export function tripSheetCss(paper: TripPaper = "A4"): string {
+  const { width, height, marginX, marginY, driverFontPt, portraitFontPt } = TRIP_SHEET_PAGES[paper];
+  const box = `width: ${mm(width - 2 * marginX)}; height: ${mm(height - 2 * marginY - 1)}; overflow: hidden; box-sizing: border-box;`;
   return [
     `@page { margin: ${mm(marginY)} ${mm(marginX)}; }`,
-    `.print-root { font-size: ${DRIVER_SHEET_FONT_PT}pt; }`,
+    `.print-root { font-size: ${driverFontPt}pt; }`,
     // On screen the loading sheet is one landscape page, so the fitting measures that page.
-    `@media screen { .loading-page { width: ${mm(width - 2 * marginX)}; height: ${mm(height - 2 * marginY - 1)}; overflow: hidden; box-sizing: border-box; } }`,
+    `@media screen { .loading-page { ${box} } }`,
     // The driver sheet is measured against one page too; if it still does not fit at the smallest
     // text (data-overflow), it runs on over more pages.
-    `@media screen { .driver-page { width: ${mm(width - 2 * marginX)}; height: ${mm(height - 2 * marginY - 1)}; overflow: hidden; box-sizing: border-box; } .driver-page[data-overflow] { height: auto; overflow: visible; } }`,
+    `@media screen { .driver-page { ${box} } .driver-page[data-overflow] { height: auto; overflow: visible; } }`,
     `@media print { .loading-page { break-after: page; } .loading-page:last-child { break-after: auto; } }`,
-    `@media print and (orientation: portrait) { .print-root { font-size: ${DRIVER_SHEET_PORTRAIT_FONT_PT}pt; } }`,
+    `@media print and (orientation: portrait) { .print-root { font-size: ${portraitFontPt}pt; } }`,
   ].join("\n");
 }
 
