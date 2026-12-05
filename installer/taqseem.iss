@@ -3,7 +3,8 @@
 ;
 ; The wizard asks what setup-windows.bat asked: on a new computer, demo data, your business, or
 ; your business restored from its cloud backup (paste the connection string); where Taqseem is
-; already installed, update and keep the data, or start fresh (type DELETE).
+; already installed, update and keep the data, start fresh (type DELETE), or restore from the cloud
+; backup over the data there (it is backed up first).
 ; The work after copying the files is done by setup\install.ps1. ASCII only.
 
 #ifndef AppVersion
@@ -93,6 +94,18 @@ begin
   Result := (not HasData()) or StartFresh();
 end;
 
+{ "Restore from the cloud backup" straight from the "already installed" page: the data here is
+  replaced (the restore backs it up first), without typing DELETE. }
+function RestoreOverData(): Boolean;
+begin
+  Result := HasData() and (UpdatePage.SelectedValueIndex = 2);
+end;
+
+function WantsRestore(): Boolean;
+begin
+  Result := RestoreOverData() or (NeedsContents() and (ContentsPage.SelectedValueIndex = 2));
+end;
+
 function SetupSucceeded(): Boolean;
 begin
   Result := Succeeded;
@@ -106,6 +119,7 @@ begin
     True, False);
   UpdatePage.Add('Update Taqseem and keep all my data (recommended)');
   UpdatePage.Add('Start fresh: DELETE ALL DATA and begin with an empty database');
+  UpdatePage.Add('Restore my business from the cloud backup (replaces the data here; a backup of it is kept)');
   UpdatePage.SelectedValueIndex := 0;
 
   ConfirmPage := CreateInputQueryPage(UpdatePage.ID,
@@ -142,7 +156,7 @@ begin
   else if PageID = ConfirmPage.ID then Result := not StartFresh()
   else if PageID = ContentsPage.ID then Result := not NeedsContents()
   else if PageID = BusinessPage.ID then Result := (not NeedsContents()) or (ContentsPage.SelectedValueIndex <> 1)
-  else if PageID = CloudPage.ID then Result := (not NeedsContents()) or (ContentsPage.SelectedValueIndex <> 2);
+  else if PageID = CloudPage.ID then Result := not WantsRestore();
 end;
 
 function ValidEmail(S: String): Boolean;
@@ -213,11 +227,7 @@ var
   I, Code: Integer;
 begin
   if CurStep <> ssPostInstall then Exit;
-  if not NeedsContents() then
-    Params := '-Mode update'
-  else if ContentsPage.SelectedValueIndex = 0 then
-    Params := '-Mode demo'
-  else if ContentsPage.SelectedValueIndex = 2 then
+  if WantsRestore() then
   begin
     { The connection string holds a password: it goes in a file in this setup's own temp folder
       (deleted by the script as soon as it is read, and with the folder at the end), never on the
@@ -226,6 +236,10 @@ begin
     SaveStringToFile(UrlFile, Trim(CloudPage.Values[0]), False);
     Params := '-Mode restore -CloudUrlFile ' + Arg(UrlFile);
   end
+  else if not NeedsContents() then
+    Params := '-Mode update'
+  else if ContentsPage.SelectedValueIndex = 0 then
+    Params := '-Mode demo'
   else
     Params := '-Mode business -Business ' + Arg(BusinessPage.Values[0]) +
       ' -Owner ' + Arg(BusinessPage.Values[1]) + ' -Email ' + Arg(BusinessPage.Values[2]);
@@ -276,7 +290,7 @@ begin
   { The first sign-in only after a new installation (or a fresh start): the file stays in the data
     folder, so after an update it would otherwise be shown every time. SuppressibleMsgBox: a silent
     setup (/SUPPRESSMSGBOXES) does not stop and wait for OK. }
-  if NeedsContents() and LoadStringsFromFile(DataDir() + '\first-login.txt', Lines) then
+  if (NeedsContents() or RestoreOverData()) and LoadStringsFromFile(DataDir() + '\first-login.txt', Lines) then
   begin
     Login := '';
     for I := 0 to GetArrayLength(Lines) - 1 do Login := Login + Lines[I] + #13#10;

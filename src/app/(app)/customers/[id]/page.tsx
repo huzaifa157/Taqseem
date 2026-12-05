@@ -78,6 +78,14 @@ async function Editor({ params }: { params: Promise<{ id: string }> }) {
                 Statement (ledger)
               </LinkButton>
             ) : null}
+            {can(ctx.user.role, "reports.view") ? (
+              <LinkButton
+                href={`/reports/customer-orders?range=6-months&customerId=${id}`}
+                variant="outline"
+              >
+                Orders (bill-wise)
+              </LinkButton>
+            ) : null}
             <LinkButton href={`/customers/${id}/old-bills`} variant="outline">
               Old balance (paper bills)
             </LinkButton>

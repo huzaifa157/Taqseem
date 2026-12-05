@@ -16,6 +16,13 @@ const REPORTS: { href: string; title: string; description: string; permission: P
     permission: "reports.productsSold",
   },
   {
+    href: "/reports/customer-orders",
+    title: "Customer orders",
+    description:
+      "How many bills each customer had this month, last month, the last 6 months or any dates, month by month, with dozens and amount. Pick a customer for every bill. Print or Excel.",
+    permission: "reports.view",
+  },
+  {
     href: "/reports/analysis",
     title: "Business analysis",
     description:

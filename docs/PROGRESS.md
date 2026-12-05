@@ -2,6 +2,52 @@
 
 Running log of what has been built, decisions taken, and open items. Newest first.
 
+## Counter sales entered by mistake → booked orders — done
+
+Owner's request (2026-12-05): orders entered as counter sales by mistake should be selectable on
+the Orders list and changed to booked.
+
+- Orders list: "Change to booked order" next to "Print selected bills" (owner, `documents.reverse`).
+  It asks to confirm, then for each ticked counter sale (`counterSalesToBooked`, one transaction
+  each): the sale is cancelled exactly as "Cancel this sale" does (`cancelCounterSaleTx`: stock
+  back, bill off the account, payment and damage reversed, on the sale day), and a booked delivery
+  order is created for the same customer with the same products, quantities, customer discounts and
+  bill discount, dated today, note "Was counter sale #N". Rates are fixed and a customer's price
+  is their discount, so the booked order comes to the same amount (unless the product's rate was
+  changed since the sale: then today's rate, like any new order).
+- Orders that are not counter sales, or already cancelled, are skipped and named in the message.
+  Integration tests in counter.int.test.ts.
+
+## Customer orders report — done
+
+Owner's request (2026-12-04): see how many orders each party made this month or over the last 6
+months, bill-wise and overall.
+
+- Reports → Customer orders (`/reports/customer-orders`, `reports.view`): This month, Last month,
+  Last 3 months, Last 6 months (these include the current month), This year, or From – to.
+- All customers: bills per month (columns when the dates span 2–12 months), bills, dozens, amount
+  and last bill, biggest buyers first, with totals; search by name, shop or area. A click on a name
+  opens that customer bill-wise: date, bill, order, delivery or counter, dozens, amount, with a
+  subtotal per month and the total.
+- Same meaning as the other sales reports: posted bills, latest revision (after returns and
+  damage). Print/PDF and Excel. The customer page has an "Orders (bill-wise)" button (6 months).
+
+## Restore from the Neon backup failed ("unrecognized parameter pg_attver") — fixed
+
+Seen 2026-12-04 installing with "Restore my business from the cloud backup": Neon keeps its own
+column setting (`pg_attver`), pg_dump writes it as `ALTER TABLE … ALTER COLUMN … SET
+(pg_attver=…)`, and plain PostgreSQL refuses it, so pg_restore stopped at the first table.
+
+- `restoreFromCloud` now restores in three parts: pre-data as SQL with Neon's option removed
+  (`withoutNeonOptions`, also dropping pg_restore 17.6+'s `estrict` lines), run on the local
+  connection; the data with pg_restore; post-data as SQL again. Any failure still puts the old
+  data back. Unit test for the filter; the sync integration tests pass on PostgreSQL 17.
+- Installer: the error box showed only the first line of the reason (here a Node SSL warning).
+  `Fail` now joins the reason into one line, and tools run with `NODE_NO_WARNINGS=1`.
+- Installer: where Taqseem is already installed, the first page now also offers "Restore my
+  business from the cloud backup" (no DELETE to type; the restore backs up what is there first).
+  Before, a failed restore left an empty database, and the default Update kept it empty.
+
 ## Trip sheets on A5 (default) or A4; no Sign column — done
 
 Owner's request (2026-12-02): the loading and driver sheets should fit A5 properly (the office

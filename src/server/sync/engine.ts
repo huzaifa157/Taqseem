@@ -666,6 +666,30 @@ export type RestoreResult = {
 const OLD = "taqseem_restore_old";
 
 /**
+ * Neon stores its own setting on every column (`pg_attver`), and pg_dump writes it out as
+ * `ALTER TABLE ONLY … ALTER COLUMN … SET (pg_attver=…);`. Plain PostgreSQL (this installation)
+ * refuses it ("unrecognized parameter"), so a restore from Neon stopped at the first table. This
+ * drops Neon's option from such lines (and the line when nothing else is left). It also drops the
+ * `\restrict` / `\unrestrict` lines pg_restore 17.6+ writes for psql: the SQL is run here, not by
+ * psql. Other SQL is kept.
+ */
+export function withoutNeonOptions(sql: string): string {
+  return sql
+    .split("\n")
+    .flatMap((line) => {
+      if (/^\\(un)?restrict\b/.test(line)) return [];
+      const m = line.match(/^(ALTER TABLE (?:ONLY )?.+ ALTER COLUMN .+ SET \()(.*)(\);\s*)$/);
+      if (!m || !/\bpg_attver\s*=/.test(m[2]!)) return [line];
+      const kept = m[2]!
+        .split(",")
+        .map((o) => o.trim())
+        .filter((o) => !/^pg_attver\s*=/.test(o));
+      return kept.length ? [`${m[1]}${kept.join(", ")}${m[3]}`] : [];
+    })
+    .join("\n");
+}
+
+/**
  * Replaces this computer's data with the cloud copy (a new or repaired office computer), then
  * links this installation to that cloud database so sync carries on where it left off.
  *
@@ -815,15 +839,45 @@ async function restoreLocked(local: Db, o: RestoreOptions): Promise<RestoreResul
     await local.query(`CREATE SCHEMA public`);
     await local.query(`COMMIT`);
     try {
+      // In three parts, so that Neon's column settings can be left out (withoutNeonOptions): the
+      // tables as SQL, run here; the data straight into the database; then the indexes, keys and
+      // triggers as SQL again. A failure in any part puts the old data back (below).
+      const asSql = async (section: string) =>
+        withoutNeonOptions(
+          await run(tool(o.pgBin, "pg_restore"), [
+            "--no-owner",
+            "--no-privileges",
+            `--section=${section}`,
+            `--use-list=${list}`,
+            "--file=-",
+            dump,
+          ]),
+        );
+      const runSql = async (sql: string) => {
+        await local.query(`BEGIN`);
+        try {
+          await local.query(sql);
+          await local.query(`COMMIT`);
+        } catch (error) {
+          await local.query(`ROLLBACK`).catch(() => {});
+          throw error;
+        } finally {
+          // The dump empties search_path for its session; this connection carries on after it.
+          await local.query(`SET search_path TO public`).catch(() => {});
+        }
+      };
+      await runSql(await asSql("pre-data"));
       await run(tool(o.pgBin, "pg_restore"), [
         "--no-owner",
         "--no-privileges",
+        "--section=data",
         "--single-transaction",
         "--exit-on-error",
         `--use-list=${list}`,
         `--dbname=${libpqUrl(o.localUrl)}`,
         dump,
       ]);
+      await runSql(await asSql("post-data"));
     } catch (error) {
       await local.query(`BEGIN`);
       await local.query(`DROP SCHEMA public CASCADE`);

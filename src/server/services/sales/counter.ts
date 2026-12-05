@@ -1,10 +1,12 @@
 import "server-only";
 
 import { Prisma } from "@/generated/prisma/client";
+import { businessToday, toDateInput } from "@/lib/dates";
 import { formatMoney } from "@/lib/format";
 import { checkCredit } from "@/lib/sales";
-import { type CounterSaleInput, counterSaleSchema } from "@/lib/validation/sales";
-import { customerSchema, recordIdSchema } from "@/lib/validation/master";
+import { type CounterSaleInput, counterSaleSchema, salesOrderSchema } from "@/lib/validation/sales";
+import { customerSchema, idSchema, recordIdSchema } from "@/lib/validation/master";
+import { z } from "zod";
 
 import { writeAudit } from "../../audit";
 import { assertCan } from "../../auth/permissions";
@@ -606,91 +608,171 @@ export async function counterSaleDamage(ctx: ServiceCtx, orderId: string) {
 export async function cancelCounterSale(ctx: ServiceCtx, input: unknown) {
   assertCan(ctx.user.role, "documents.reverse");
   const { id } = recordIdSchema.parse(input);
-  const reason = "made by mistake";
-  return ctx.db.$transaction(
-    async (tx) => {
-      const order = found(
-        await tx.salesOrder.findUnique({
-          where: { id },
-          include: {
-            bill: true,
-            payments: { where: { status: "POSTED" }, include: { cheque: true } },
-          },
-        }),
-        "sale",
-      );
-      if (order.fulfilment !== "COUNTER" || !order.bill)
-        throw new ServiceError("Only a counter sale can be cancelled here.");
-      if (order.status === "CANCELLED") throw new ServiceError("This sale is already cancelled.");
-      if (order.status !== "DELIVERED")
-        throw new ServiceError("Only a saved counter sale can be cancelled here.");
-      const bill = order.bill;
-      const day = bill.billDate;
-      const note = `Counter sale #${order.number} cancelled: ${reason}`;
+  return ctx.db.$transaction((tx) => cancelCounterSaleTx(tx, ctx, id, "made by mistake"), {
+    timeout: 60_000,
+    isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+  });
+}
 
-      const cleared = order.payments.find((p) => p.cheque?.status === "CLEARED");
-      if (cleared)
-        throw new ServiceError(
-          `Payment #${cleared.number} is a cheque that has already cleared, so this sale cannot be cancelled. Record a refund instead.`,
-        );
-      for (const p of order.payments) await reversePayment(tx, ctx, p.id, note, "REVERSAL", day);
-
-      const damage = await tx.damageReturn.findMany({
-        where: { salesOrderId: id, status: "POSTED" },
-        select: { id: true },
-      });
-      for (const d of damage) await reverseDamageEntry(tx, ctx, d.id, note, day);
-
-      // The goods go back on the shelf.
-      const moves = await tx.stockMovement.findMany({
-        where: {
-          referenceType: "SalesOrder",
-          referenceId: id,
-          type: "DISPATCH",
-          reversedBy: { none: {} },
-        },
-      });
-      for (const m of moves)
-        await tx.stockMovement.create({
-          data: {
-            tenantId: ctx.user.tenantId,
-            type: "REVERSAL",
-            productId: m.productId,
-            warehouseId: m.warehouseId,
-            batchId: m.batchId,
-            bucket: m.bucket,
-            quantity: -m.quantity,
-            occurredAt: m.occurredAt,
-            referenceType: "SalesOrder",
-            referenceId: id,
-            reversalOfId: m.id,
-            note,
-            createdById: ctx.user.id,
-          },
-        });
-      await reverseLedgerFor(
-        tx,
-        ctx,
-        { type: "Bill", id: bill.id },
-        day,
-        `Bill #${bill.number}: ${note}`,
-      );
-
-      await tx.bill.update({ where: { id: bill.id }, data: { status: "REVERSED" } });
-      await tx.salesOrder.update({ where: { id }, data: { status: "CANCELLED" } });
-      await writeAudit(tx, ctx.user, {
-        action: "REVERSE",
-        entityType: "SalesOrder",
-        entityId: id,
-        oldValue: {
-          status: order.status,
-          bill: { number: bill.number, amount: bill.netAmount },
-          paid: order.payments.map((p) => ({ number: p.number, amount: p.amount })),
-        },
-        newValue: { status: "CANCELLED" },
-      });
-      return { id, number: order.number };
-    },
-    { timeout: 60_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+/** cancelCounterSale inside the caller's transaction. */
+async function cancelCounterSaleTx(tx: TenantTx, ctx: ServiceCtx, id: string, reason: string) {
+  const order = found(
+    await tx.salesOrder.findUnique({
+      where: { id },
+      include: {
+        bill: true,
+        payments: { where: { status: "POSTED" }, include: { cheque: true } },
+      },
+    }),
+    "sale",
   );
+  if (order.fulfilment !== "COUNTER" || !order.bill)
+    throw new ServiceError("Only a counter sale can be cancelled here.");
+  if (order.status === "CANCELLED") throw new ServiceError("This sale is already cancelled.");
+  if (order.status !== "DELIVERED")
+    throw new ServiceError("Only a saved counter sale can be cancelled here.");
+  const bill = order.bill;
+  const day = bill.billDate;
+  const note = `Counter sale #${order.number} cancelled: ${reason}`;
+
+  const cleared = order.payments.find((p) => p.cheque?.status === "CLEARED");
+  if (cleared)
+    throw new ServiceError(
+      `Payment #${cleared.number} is a cheque that has already cleared, so this sale cannot be cancelled. Record a refund instead.`,
+    );
+  for (const p of order.payments) await reversePayment(tx, ctx, p.id, note, "REVERSAL", day);
+
+  const damage = await tx.damageReturn.findMany({
+    where: { salesOrderId: id, status: "POSTED" },
+    select: { id: true },
+  });
+  for (const d of damage) await reverseDamageEntry(tx, ctx, d.id, note, day);
+
+  // The goods go back on the shelf.
+  const moves = await tx.stockMovement.findMany({
+    where: {
+      referenceType: "SalesOrder",
+      referenceId: id,
+      type: "DISPATCH",
+      reversedBy: { none: {} },
+    },
+  });
+  for (const m of moves)
+    await tx.stockMovement.create({
+      data: {
+        tenantId: ctx.user.tenantId,
+        type: "REVERSAL",
+        productId: m.productId,
+        warehouseId: m.warehouseId,
+        batchId: m.batchId,
+        bucket: m.bucket,
+        quantity: -m.quantity,
+        occurredAt: m.occurredAt,
+        referenceType: "SalesOrder",
+        referenceId: id,
+        reversalOfId: m.id,
+        note,
+        createdById: ctx.user.id,
+      },
+    });
+  await reverseLedgerFor(
+    tx,
+    ctx,
+    { type: "Bill", id: bill.id },
+    day,
+    `Bill #${bill.number}: ${note}`,
+  );
+
+  await tx.bill.update({ where: { id: bill.id }, data: { status: "REVERSED" } });
+  await tx.salesOrder.update({ where: { id }, data: { status: "CANCELLED" } });
+  await writeAudit(tx, ctx.user, {
+    action: "REVERSE",
+    entityType: "SalesOrder",
+    entityId: id,
+    oldValue: {
+      status: order.status,
+      bill: { number: bill.number, amount: bill.netAmount },
+      paid: order.payments.map((p) => ({ number: p.number, amount: p.amount })),
+    },
+    newValue: { status: "CANCELLED" },
+  });
+  return { id, number: order.number };
+}
+
+const toBookedSchema = z.object({
+  ids: z.array(idSchema).min(1, "Tick the counter sales to change.").max(100),
+});
+
+/**
+ * Counter sales entered by mistake that should have been booked for delivery (owner only). Each
+ * one, in its own transaction: the sale is cancelled exactly as "Cancel this sale" does (stock
+ * back, bill off the account, what was paid reversed, on the sale day), and a booked delivery
+ * order is created for the same customer with the same products, quantities, customer discounts
+ * and bill discount, dated today, ready for a trip. Rates are fixed and a customer's price is
+ * their discount, so the amount comes out the same (unless the product's rate changed since the
+ * sale: then today's rate, as for any new order). Sales that cannot be changed are skipped with
+ * the reason.
+ */
+export async function counterSalesToBooked(ctx: ServiceCtx, input: unknown) {
+  assertCan(ctx.user.role, "documents.reverse");
+  const { ids } = toBookedSchema.parse(input);
+  const today = businessToday();
+  const done: { from: number; to: number; id: string }[] = [];
+  const skipped: { number: number | null; reason: string }[] = [];
+  for (const id of [...new Set(ids)]) {
+    try {
+      const result = await ctx.db.$transaction(
+        async (tx) => {
+          const sale = found(
+            await tx.salesOrder.findUnique({ where: { id }, include: { lines: true } }),
+            "sale",
+          );
+          if (sale.fulfilment !== "COUNTER")
+            throw new ServiceError("not a counter sale (it is already a booked order)");
+          if (sale.status === "CANCELLED") throw new ServiceError("already cancelled");
+          const { number } = await cancelCounterSaleTx(
+            tx,
+            ctx,
+            id,
+            "made by mistake, booked for delivery instead",
+          );
+          // Checked like an order typed on the New order screen.
+          const order = salesOrderSchema.parse({
+            customerId: sale.customerId,
+            warehouseId: sale.warehouseId,
+            orderDate: toDateInput(today < sale.orderDate ? sale.orderDate : today),
+            deliveryDate: toDateInput(today < sale.orderDate ? sale.orderDate : today),
+            source: "OFFICE",
+            note: [sale.note, `Was counter sale #${number}`].filter(Boolean).join(" · "),
+            // The owner moves an existing sale: no second approval for the same goods.
+            allowOverCredit: true,
+            specialDiscount: sale.specialDiscount.gt(0)
+              ? sale.specialDiscount.toString()
+              : undefined,
+            lines: sale.lines
+              .filter((l) => l.quantity > 0)
+              .map((l) => ({
+                productId: l.productId,
+                quantity: String(l.quantity / 12),
+                discount: l.customerDiscount ? l.discountValue.toString() : undefined,
+              })),
+          });
+          const booked = await bookOrder(tx, ctx, order);
+          return { from: number, to: booked.order.number, id: booked.order.id };
+        },
+        { timeout: 60_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+      done.push(result);
+    } catch (error) {
+      const sale = await ctx.db.salesOrder
+        .findUnique({ where: { id }, select: { number: true } })
+        .catch(() => null);
+      skipped.push({
+        number: sale?.number ?? null,
+        reason: error instanceof ServiceError ? error.message : "could not be changed",
+      });
+      if (!(error instanceof ServiceError)) console.error("counterSalesToBooked", id, error);
+    }
+  }
+  return { done, skipped };
 }

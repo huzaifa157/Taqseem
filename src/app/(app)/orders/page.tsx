@@ -10,12 +10,14 @@ import { Notice } from "@/components/master/notice";
 
 import { LinkButton } from "@/components/master/page-helpers";
 import { OrderStatusBadge } from "@/components/sales/order-badges";
+import { ToBookedButton } from "@/components/sales/to-booked-button";
 import { Button } from "@/components/ui/button";
 import { formatDate } from "@/lib/dates";
 import { formatMoney } from "@/lib/format";
 import { filterParam, listParamsSchema } from "@/lib/list-params";
 import { ORDER_STATUS_LABEL, ORDER_STATUSES } from "@/lib/sales";
 import { formatDozens } from "@/lib/units";
+import { can } from "@/server/auth/permissions";
 import { requireTenantContext } from "@/server/auth/session";
 import { areaOptions } from "@/server/services/master/areas";
 import { parseDateRange } from "@/server/services/purchasing/filters";
@@ -115,6 +117,8 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
           <Button type="submit" variant="outline" size="sm">
             Print selected bills
           </Button>
+          {/* Counter sales entered by mistake: booked for delivery instead (owner). */}
+          {can(ctx.user.role, "documents.reverse") ? <ToBookedButton /> : null}
         </div>
         <DataTable>
           <thead>

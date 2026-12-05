@@ -49,7 +49,10 @@ function Open-Logs { cmd /c "icacls `"$LogDir`" /grant *S-1-5-32-545:(OI)(CI)RX 
 
 function Step($text) { Write-Host "==> $text" }
 function Fail($text) {
-  Write-Host "FAILED: $text"
+  # One line: the setup window shows only the FAILED line, so a reason on the next lines (after a
+  # warning a tool printed first) would be lost.
+  $oneLine = (("$text" -split "`r?`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join " "
+  Write-Host "FAILED: $oneLine"
   try { Stop-Transcript | Out-Null } catch {}
   Open-Logs
   exit 1
@@ -167,6 +170,9 @@ function Remove-Services {
 
 # Runs one of the bundled tools (tools\*.mjs) with the app's database.
 function Tool($name, [string[]]$arguments, [hashtable]$env = @{}) {
+  # No Node warnings (such as the one about the cloud's sslmode) in front of a tool's real message.
+  $env = $env.Clone()
+  if (-not $env.ContainsKey("NODE_NO_WARNINGS")) { $env["NODE_NO_WARNINGS"] = "1" }
   $saved = @{}
   foreach ($k in $env.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $env[$k]) }
   try {
@@ -368,7 +374,9 @@ if ($r.Code -ne 0) { Fail "Updating the database failed: $($r.Out)" }
 # -- 5. First business ------------------------------------------------------------
 $tenants = Tool "db.mjs" @("tenants") @{ SALES_APP_DB_URL = $appUrl }
 if ($tenants.Code -ne 0) { Fail "Reading the database failed: $($tenants.Out)" }
-if ($tenants.Out -eq "0") {
+# A restore also replaces a business already here (restore.mjs backs it up first): chosen on the
+# "already installed" page, e.g. after a restore that failed left an empty database.
+if ($tenants.Out -eq "0" -or $Mode -eq "restore") {
   if ($Mode -eq "demo") {
     Step "Loading the demo data"
     $r = Tool "seed.mjs" @() $dbEnv

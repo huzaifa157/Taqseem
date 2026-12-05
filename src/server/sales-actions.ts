@@ -17,6 +17,7 @@ import {
 } from "./services/sales/bulk-orders";
 import {
   cancelCounterSale,
+  counterSalesToBooked,
   createCounterExchange,
   createCounterSale,
   editCounterSale,
@@ -233,6 +234,27 @@ export async function cancelCounterSaleAction(id: string): Promise<ActionState> 
   revalidatePath("/orders");
   revalidatePath("/inventory");
   redirect(`/orders/${id}?notice=sale-cancelled`);
+}
+
+/** Orders list: the ticked counter sales become booked delivery orders (see counterSalesToBooked). */
+export async function counterSalesToBookedAction(ids: string[]): Promise<ActionState> {
+  const result = await runAction<undefined>(async () => {
+    const ctx = await requireTenantContext("documents.reverse");
+    const { done, skipped } = await counterSalesToBooked(ctx, { ids });
+    const parts = [
+      done.length
+        ? `${done.length} changed to booked: ${done.map((d) => `#${d.from} → #${d.to}`).join(", ")}.`
+        : "Nothing was changed.",
+      ...skipped.map((x) => `${x.number ? `#${x.number}` : "One order"}: ${x.reason}`),
+    ];
+    return { message: parts.join(" ") };
+  });
+  if (result.status === "success") {
+    revalidatePath("/orders");
+    revalidatePath("/delivery");
+    revalidatePath("/inventory");
+  }
+  return result;
 }
 
 export async function approveCreditAction(id: string): Promise<ActionState> {

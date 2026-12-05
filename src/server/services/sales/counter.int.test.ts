@@ -21,6 +21,7 @@ import { productsSold, soldRange } from "../reports/products-sold";
 import { getBillView } from "./bills";
 import {
   cancelCounterSale,
+  counterSalesToBooked,
   createCounterExchange,
   createCounterSale,
   editCounterSale,
@@ -486,6 +487,48 @@ describe("counter sale", () => {
       );
       await cancelCounterSale(t.ctx, { id: r.id });
       await expect(cancelCounterSale(t.ctx, { id: r.id })).rejects.toThrow(/already cancelled/);
+    });
+  });
+
+  describe("changing counter sales to booked orders", () => {
+    it("cancels each sale and books the same goods for delivery, skipping what cannot change", async () => {
+      // 5 dz = 1120, paid 1000 at the counter.
+      const r = await createCounterSale(t.ctx, sale("5", { paidAmount: "1000", method: "CASH" }));
+      const gone = await createCounterSale(t.ctx, sale("1"));
+      await cancelCounterSale(t.ctx, { id: gone.id });
+
+      const { done, skipped } = await counterSalesToBooked(t.ctx, { ids: [r.id, gone.id] });
+      expect(done.map((d) => d.from)).toEqual([r.number]);
+      expect(skipped).toEqual([{ number: gone.number, reason: "already cancelled" }]);
+
+      const old = await t.ctx.db.salesOrder.findUniqueOrThrow({
+        where: { id: r.id },
+        include: { bill: true, payments: true },
+      });
+      expect([old.status, old.bill!.status]).toEqual(["CANCELLED", "REVERSED"]);
+      expect(old.payments.map((p) => p.status)).toEqual(["REVERSED"]);
+
+      const booked = await t.ctx.db.salesOrder.findUniqueOrThrow({
+        where: { id: done[0]!.id },
+        include: { lines: true, bill: true },
+      });
+      expect([booked.status, booked.fulfilment, booked.customerId]).toEqual([
+        "BOOKED",
+        "DELIVERY",
+        t.customer.id,
+      ]);
+      expect(booked.lines.map((l) => [l.productId, l.quantity])).toEqual([[t.chips.id, 60]]);
+      expect(booked.bill!.netAmount.toFixed(2)).toBe("1120.00");
+      expect(booked.note).toContain(`Was counter sale #${r.number}`);
+      // The stock is back on the shelf until the booked order is dispatched.
+      expect(await onHand()).toBe(30 * 12);
+    });
+
+    it("is for the owner", async () => {
+      const r = await createCounterSale(t.ctx, sale("1"));
+      await expect(counterSalesToBooked(t.as("ACCOUNTANT"), { ids: [r.id] })).rejects.toThrow(
+        ForbiddenError,
+      );
     });
   });
 
